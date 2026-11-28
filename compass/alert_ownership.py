@@ -199,11 +199,18 @@ def _smoothers_dte(o,week):
 def _smoothers_board_line(p):
     """Shadow-board cost segment (2026-10-31), present only when the
     publication carries generation-time cost fields (older publications
-    render exactly as before)."""
+    render exactly as before). Since 2026-11-28 the publication also
+    carries the pick's board position in the touch-exit-record order,
+    which leads the line when present."""
     rank=p.get('cost_rank');spread=p.get('entry_spread_pct');rent=p.get('entry_rent_pct_day');key=p.get('cost_key')
     if not (numeric(rank) and numeric(spread) and numeric(rent) and numeric(key)):return None
     line=f"Board cost #{int(rank)} · Spread {spread:.1f}% · Rent {rent:.1f}%/day · Cost {key:.1f}"
     if p.get('friction'):line+=f" · ⚠ FRICTION — {p.get('friction_reason') or 'wide spread'}"
+    board_rank=p.get('board_rank');touch_net=p.get('touch_record_net')
+    if numeric(board_rank):
+        lead=f"Board #{int(board_rank)}"
+        if numeric(touch_net):lead+=f" · Touch record ${touch_net:+,.2f}"
+        line=lead+" · "+line
     return line
 
 

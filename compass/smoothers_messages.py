@@ -6,12 +6,18 @@ from .market import number,ts
 VERSION='smoothers-alerts-v3'
 TIERS=('A+','A','B','WATCH')
 # Shadow-board presentation (Josh-approved Smoothers plan, 2026-10-30):
-# the board is a scored scorecard, not a buy list. Rows are ordered by
-# the executable-cost key (compass/smoothers_cost.py), quality tiers are
-# stored on payloads for audit but never presented as a ranking, and
-# premium scoring closes at the Wednesday horizon.
+# the board is a scored scorecard, not a buy list. Rows were ordered by
+# the executable-cost key (compass/smoothers_cost.py); since 2026-11-28
+# the watcher-facing order is the per-name touch-exit record
+# (compass/smoothers_board_order.py). Quality tiers are stored on
+# payloads for audit but never presented as a ranking, and premium
+# scoring closes at the Wednesday horizon.
 BOARD_HEADER='WEEKLIES — SHADOW BOARD'
 BOARD_TERMS='scored only · not a buy list · Horizon: Wednesday close · ranked by executable cost'
+# Board-order terms since 2026-11-28: the watcher-facing order is each
+# name's cumulative touch-exit record (compass/smoothers_board_order);
+# boards generated before board_rank existed render with BOARD_TERMS.
+BOARD_TERMS_TOUCH='scored only · not a buy list · Horizon: Wednesday close · ordered by touch-exit record'
 CT=ZoneInfo('America/Chicago')
 
 
@@ -106,6 +112,17 @@ def friction_text(p):
     return ''
 
 
+def touch_text(p):
+    """Touch-exit record segment for one pick (2026-11-28 board order):
+    the name's cumulative touch-exit net and scored-pick count the
+    board order was computed from, as stored at generation. Names
+    without a record say so instead of showing a number."""
+    net=number(p.get('touch_record_net'))
+    if net is None:return 'No touch record'
+    scored=p.get('touch_record_scored')
+    return f'Touch record {dollar(net)}'+(f' · {scored} scored' if scored is not None else '')
+
+
 def horizon_field(p):
     """Wednesday-horizon scoring outcome, when the pick was scored out
     before its underlying outcome resolved (or before Friday close)."""
@@ -146,10 +163,18 @@ def entry(p):
     # Shadow board header (2026-10-31): the board rank is executable cost,
     # not the quality tier. The tier/score stay on the payload for audit;
     # they are not presented as a ranking anywhere in the alert.
+    # (2026-11-28: the board ORDER is the touch-exit record; the cost
+    # rank stays on the card as a reference segment.)
     rank=p.get('cost_rank')
     board_line = (f"Cost #{rank} · "+cost_text(p)+friction_text(p)) if rank else cost_text(p)+friction_text(p)
+    board_rank=p.get('board_rank')
+    if board_rank:
+        board_line=f"Board #{board_rank} · {touch_text(p)} · "+board_line
+    ranking_text=('Board order is each name\'s cumulative touch-exit record (sell at the target touch, real OPRA bids) through the last scored board; names without a record sit below recorded names in cost order. The cost rank is shown for reference.'
+        if board_rank else
+        'Executable cost at entry: spread % + rent %/day × 1.908 expected days. Cheapest to trade first; all expiries compete head-to-head.')
     fields=[field('Board Cost', board_line, False),
-        field('Ranking', 'Executable cost at entry: spread % + rent %/day × 1.908 expected days. Cheapest to trade first; all expiries compete head-to-head.', False),
+        field('Ranking', ranking_text, False),
         field('Underlying Entry',stock_text(p)),field('Underlying Target',dollar(p.get('target_price'))),
         *contract_fields(p),field('Option Reference Premium',dollar(p.get('entry_premium'))),
         field('DTE at Entry',f'{dte} days' if dte is not None else 'Unavailable'),
@@ -170,7 +195,7 @@ def entry(p):
         field('Backtest WR',pct(config['backtest_wr']*100,0) if config.get('backtest_wr') is not None else 'Unavailable'),
         field('Quote Time',clock(q.get('quote_at_ms'))),field('Quote Status',q.get('status','unavailable'))]
     if config.get('min_fold_wr') is not None:fields.append(field('Min-fold WR',pct(config['min_fold_wr']*100,0)))
-    return envelope(p,'SCORED ENTRY','Shadow board · scored only — not a buy list. Underlying levels and option quotes are references, not broker fills. Board order is executable cost (spread + rent), not a quality ranking.',fields,3066993 if p.get('direction')=='CALL' else 15158332)
+    return envelope(p,'SCORED ENTRY','Shadow board · scored only — not a buy list. Underlying levels and option quotes are references, not broker fills. '+('Board order is each name\'s touch-exit record, not a quality ranking.' if board_rank else 'Board order is executable cost (spread + rent), not a quality ranking.'),fields,3066993 if p.get('direction')=='CALL' else 15158332)
 
 
 def target(p):
@@ -222,36 +247,64 @@ def horizon(p):
 
 
 def roster(signals,week,now,errors=0):
-    """The weekly SHADOW BOARD (2026-10-31): every pick, ordered by
-    executable cost, labeled scored-only. Quality tiers are not shown —
-    they are stored on the payloads for audit, and on the graded record
-    they ranked the book backwards (A+ -$26.49/pick vs WATCH +$75.85)."""
+    """The weekly SHADOW BOARD (2026-10-31): every pick, labeled
+    scored-only. Quality tiers are not shown — they are stored on the
+    payloads for audit, and on the graded record they ranked the book
+    backwards (A+ -$26.49/pick vs WATCH +$75.85). Order: executable
+    cost for boards generated before 2026-11-28; since then the
+    watcher-facing order is each name's cumulative touch-exit record
+    (board_rank, compass/smoothers_board_order), detected from the
+    payloads so regenerated rosters for older weeks render exactly as
+    they were queued."""
+    presentation=any(p.get('board_rank') for p in signals)
     calls=sum(p['direction']=='CALL' for p in signals);puts=len(signals)-calls
-    blocks=[f'**{BOARD_HEADER}**\n{BOARD_TERMS}\n'
+    terms=BOARD_TERMS_TOUCH if presentation else BOARD_TERMS
+    explainer=('Board order = each name\'s cumulative touch-exit record (sell at the target touch, real OPRA bids) through the last scored board; names without a record sit below recorded names, in cost order. Cost = entry spread % + rent %/day × 1.908 expected days, from each pick\'s own entry quote. '
+        if presentation else
+        'Cost = entry spread % + rent %/day × 1.908 expected days, from each pick\'s own entry quote. ')
+    blocks=[f'**{BOARD_HEADER}**\n{terms}\n'
         f'Week {week} · {clock(now)}\n{len(signals)} observations | PUTs: {puts} CALLs: {calls} | Processing errors: {errors}\n'
-        'Cost = entry spread % + rent %/day × 1.908 expected days, from each pick\'s own entry quote. '
-        'Premium is scored at executable bid/ask and closes at the Wednesday horizon. Stock levels are references, not fills.']
+        +explainer
+        +'Premium is scored at executable bid/ask and closes at the Wednesday horizon. Stock levels are references, not fills.']
     if not signals:blocks.append('No signals selected.' if not errors else 'Selection incomplete; review processing errors.')
-    ranked=sorted((p for p in signals if p.get('cost_rank')),key=lambda p:p['cost_rank'])
-    unranked=sorted((p for p in signals if not p.get('cost_rank')),key=lambda p:(str(p.get('ticker') or ''),str(p.get('direction') or '')))
+    if presentation:
+        ranked=sorted((p for p in signals if p.get('board_rank')),key=lambda p:p['board_rank'])
+        unranked=sorted((p for p in signals if not p.get('board_rank')),key=lambda p:(p.get('cost_rank') is None,p.get('cost_rank') or 0,str(p.get('ticker') or ''),str(p.get('direction') or '')))
+    else:
+        ranked=sorted((p for p in signals if p.get('cost_rank')),key=lambda p:p['cost_rank'])
+        unranked=sorted((p for p in signals if not p.get('cost_rank')),key=lambda p:(str(p.get('ticker') or ''),str(p.get('direction') or '')))
     def row(p):
         c=p.get('contract') or {}
         # Est return is only meaningful against the displayed quote; a
         # stale modeled return with no usable quote renders Unavailable.
         ret=p.get('est_return_pct') if quote_ok(p) else None
-        rank=f"#{p['cost_rank']}" if p.get('cost_rank') else 'unranked'
+        if presentation:
+            rank=f"#{p['board_rank']}" if p.get('board_rank') else 'unranked'
+            touch=f" | {touch_text(p)}"
+        else:
+            rank=f"#{p['cost_rank']}" if p.get('cost_rank') else 'unranked'
+            touch=''
         return (f"**{p['ticker']} {p['direction']} · {rank}** · Strike {dollar(c.get('strike'))} · exp {c.get('expiration') or 'Unavailable'}\n"
-            f"Stock {stock_text(p)} → target {dollar(p.get('target_price'))} | {cost_text(p)}{friction_text(p)}\n"
+            f"Stock {stock_text(p)} → target {dollar(p.get('target_price'))} | {cost_text(p)}{friction_text(p)}{touch}\n"
             f"{quote_line(p)} | Est return {pct(ret,0)}")
-    top=[p for p in ranked if p['cost_rank']<=10];rest=[p for p in ranked if p['cost_rank']>10]
+    if presentation:
+        top=[p for p in ranked if p['board_rank']<=10];rest=[p for p in ranked if p['board_rank']>10]
+        top_header=f'**TOP — touch-exit record ({len(top)})**'
+        rest_header=f'**REST OF BOARD — touch-exit record order ({len(rest)})**'
+        unranked_header=f'**UNRANKED — no board position ({len(unranked)})**'
+    else:
+        top=[p for p in ranked if p['cost_rank']<=10];rest=[p for p in ranked if p['cost_rank']>10]
+        top_header=f'**TOP — cheapest to trade ({len(top)})**'
+        rest_header=f'**REST OF BOARD — by executable cost ({len(rest)})**'
+        unranked_header=f'**UNRANKED — entry quote missing ({len(unranked)})**'
     if top:
-        blocks.append(f'**TOP — cheapest to trade ({len(top)})**')
+        blocks.append(top_header)
         blocks.extend(row(p) for p in top)
     if rest:
-        blocks.append(f'**REST OF BOARD — by executable cost ({len(rest)})**')
+        blocks.append(rest_header)
         blocks.extend(row(p) for p in rest)
     if unranked:
-        blocks.append(f'**UNRANKED — entry quote missing ({len(unranked)})**')
+        blocks.append(unranked_header)
         blocks.extend(row(p) for p in unranked)
     chunks=[];header=f'**{BOARD_HEADER} | {week}**';current=header
     for block in blocks:

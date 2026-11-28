@@ -1,0 +1,275 @@
+{
+ "as_of": "2026-11-27",
+ "basis": "Cumulative per-name touch-exit net (sell at the target touch, OPRA cbbo-1m avg bid in the touch minute, $1.32 RT fee) over the six recorded boards 2026-10-19..2026-11-23, from the 2026-11-27 touch-exit repricing study (files/weeklies-per-stock-pl-2026-11-27.csv).",
+ "records": {
+  "AAPL": {
+   "net": 409.08,
+   "scored": 6
+  },
+  "ABBV": {
+   "net": -737.6,
+   "scored": 5
+  },
+  "ABNB": {
+   "net": -31.28,
+   "scored": 4
+  },
+  "ADBE": {
+   "net": 194.72,
+   "scored": 4
+  },
+  "AMAT": {
+   "net": -921.6,
+   "scored": 5
+  },
+  "AMD": {
+   "net": 3433.4,
+   "scored": 5
+  },
+  "ARKK": {
+   "net": -266.6,
+   "scored": 5
+  },
+  "ARM": {
+   "net": -161.6,
+   "scored": 5
+  },
+  "ASML": {
+   "net": -5197.92,
+   "scored": 6
+  },
+  "AVGO": {
+   "net": -524.6,
+   "scored": 5
+  },
+  "AXP": {
+   "net": 558.4,
+   "scored": 5
+  },
+  "BABA": {
+   "net": -25.6,
+   "scored": 5
+  },
+  "BAC": {
+   "net": 133.4,
+   "scored": 5
+  },
+  "BKNG": {
+   "net": -337.92,
+   "scored": 6
+  },
+  "CAT": {
+   "net": 3012.08,
+   "scored": 6
+  },
+  "COIN": {
+   "net": 421.4,
+   "scored": 5
+  },
+  "COP": {
+   "net": -247.28,
+   "scored": 4
+  },
+  "CRM": {
+   "net": -44.6,
+   "scored": 5
+  },
+  "CRWD": {
+   "net": 408.4,
+   "scored": 5
+  },
+  "CVX": {
+   "net": -263.92,
+   "scored": 6
+  },
+  "DDOG": {
+   "net": -816.6,
+   "scored": 5
+  },
+  "DE": {
+   "net": -1836.6,
+   "scored": 5
+  },
+  "GE": {
+   "net": 156.04,
+   "scored": 3
+  },
+  "GOOGL": {
+   "net": 234.04,
+   "scored": 3
+  },
+  "GS": {
+   "net": 153.4,
+   "scored": 5
+  },
+  "HD": {
+   "net": -861.28,
+   "scored": 4
+  },
+  "INTC": {
+   "net": 1644.4,
+   "scored": 5
+  },
+  "ISRG": {
+   "net": -82.64,
+   "scored": 2
+  },
+  "IWM": {
+   "net": 448.72,
+   "scored": 4
+  },
+  "JNJ": {
+   "net": -267.6,
+   "scored": 5
+  },
+  "JPM": {
+   "net": 129.4,
+   "scored": 5
+  },
+  "LOW": {
+   "net": -327.92,
+   "scored": 6
+  },
+  "MA": {
+   "net": -1325.28,
+   "scored": 4
+  },
+  "MAR": {
+   "net": -196.6,
+   "scored": 5
+  },
+  "MARA": {
+   "net": 30.08,
+   "scored": 6
+  },
+  "MCD": {
+   "net": 176.72,
+   "scored": 4
+  },
+  "META": {
+   "net": 1117.08,
+   "scored": 6
+  },
+  "MRK": {
+   "net": -391.92,
+   "scored": 6
+  },
+  "MS": {
+   "net": 100.4,
+   "scored": 5
+  },
+  "MSTR": {
+   "net": 1148.4,
+   "scored": 5
+  },
+  "MU": {
+   "net": 421.04,
+   "scored": 3
+  },
+  "NET": {
+   "net": -2497.6,
+   "scored": 5
+  },
+  "NFLX": {
+   "net": 208.08,
+   "scored": 6
+  },
+  "NKE": {
+   "net": 91.08,
+   "scored": 6
+  },
+  "NOW": {
+   "net": 523.4,
+   "scored": 5
+  },
+  "NVDA": {
+   "net": 882.08,
+   "scored": 6
+  },
+  "ORCL": {
+   "net": 127.08,
+   "scored": 6
+  },
+  "PANW": {
+   "net": 43.4,
+   "scored": 5
+  },
+  "PFE": {
+   "net": -12.6,
+   "scored": 5
+  },
+  "PLTR": {
+   "net": -410.6,
+   "scored": 5
+  },
+  "QQQ": {
+   "net": 2160.08,
+   "scored": 6
+  },
+  "RTX": {
+   "net": -241.96,
+   "scored": 3
+  },
+  "SBUX": {
+   "net": -211.92,
+   "scored": 6
+  },
+  "SHOP": {
+   "net": -593.92,
+   "scored": 6
+  },
+  "SMCI": {
+   "net": 133.08,
+   "scored": 6
+  },
+  "SMH": {
+   "net": 587.08,
+   "scored": 6
+  },
+  "SNOW": {
+   "net": 572.08,
+   "scored": 6
+  },
+  "TGT": {
+   "net": 259.08,
+   "scored": 6
+  },
+  "TMO": {
+   "net": -1643.96,
+   "scored": 3
+  },
+  "TSM": {
+   "net": 998.4,
+   "scored": 5
+  },
+  "UBER": {
+   "net": 133.08,
+   "scored": 6
+  },
+  "UNH": {
+   "net": 723.4,
+   "scored": 5
+  },
+  "WFC": {
+   "net": 15.4,
+   "scored": 5
+  },
+  "XLE": {
+   "net": -77.92,
+   "scored": 6
+  },
+  "XLK": {
+   "net": -111.92,
+   "scored": 6
+  },
+  "XOM": {
+   "net": 24.4,
+   "scored": 5
+  },
+  "ZS": {
+   "net": -192.92,
+   "scored": 6
+  }
+ },
+ "through_week": "2026-11-23"
+}
