@@ -217,11 +217,14 @@ def smoothers(db,c,now,limit=100,week='',ticker=''):
     state=db.get(c,VERSION+':week:'+week,{})
     from . import smoothers_messages as messages
     expected={}
+    from . import smoothers_board_order as board_order
     for p in rows:
-        # Detailed entry alerts: shadow-board top 10 by executable cost
-        # (2026-10-31); weeks generated before cost annotation fall back
-        # to the featured set they were actually queued under.
-        detailed=(p['cost_rank']<=10) if p.get('cost_rank') else bool(p.get('is_featured'))
+        # Detailed entry alerts: shadow-board top 10 by board order
+        # (touch-exit record since 2026-11-28; executable cost before);
+        # weeks generated before board annotation fall back to the set
+        # they were actually queued under (board_order.is_detailed
+        # carries the whole fallback chain).
+        detailed=board_order.is_detailed(p)
         if detailed:expected[p['id']+':entry']=messages.entry(p)
         if p['status']=='WIN':expected[p['id']+':target']=messages.target(p)
         elif p['status'] in ('LOSS','UNRESOLVED'):expected[p['id']+':close']=messages.close(p)

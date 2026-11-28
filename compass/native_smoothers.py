@@ -30,6 +30,7 @@ from .smoothers_math import compute_smoother
 from .smoothers_signals import classify_signal,get_week_start_indices
 from .smoothers_quality import score_signal,rank_signals
 from . import smoothers_cost
+from . import smoothers_board_order as board_order
 from .smoothers_factors import atr
 from .smoothers_blackscholes import value_at_target
 from .native_outbox import queue,owner as delivery_owner,WEDNESDAY_HORIZON_GATE
@@ -145,6 +146,11 @@ def queue_signal(db,c,p,event,payload,now,event_time):
         # board cost on entries and the Wednesday-horizon outcome on
         # exits, driven by these publication values.
         cost_rank=p.get('cost_rank'),cost_key=p.get('cost_key'),
+        # Board-order fields (2026-11-28): the delivery renderer shows
+        # the pick's position in the touch-record board order beside
+        # the cost segment.
+        board_rank=p.get('board_rank'),
+        touch_record_net=p.get('touch_record_net'),touch_record_scored=p.get('touch_record_scored'),
         entry_spread_pct=p.get('entry_spread_pct'),entry_rent_pct_day=p.get('entry_rent_pct_day'),
         friction=bool(p.get('friction')),friction_reason=p.get('friction_reason'),
         horizon=p.get('horizon'),
@@ -283,20 +289,29 @@ def schedule(db,data,now):
             current.update({k:p[k] for k in entry_fields if k in p});p.update(current)
         ranked=rank_signals(signals)
         # Shadow board (2026-10-31): annotate executable cost from the
-        # publication-batch entry quotes and order the board by it. The
-        # quality tiers rank_signals assigned stay stored for audit; the
-        # board, the detailed-alert set, and the compact batches all
-        # follow cost order (ranked first, quote-missing last).
+        # publication-batch entry quotes. The quality tiers rank_signals
+        # assigned stay stored for audit, and the cost annotation stays
+        # stored unchanged (cost_rank / cost_key / friction).
         ranked=smoothers_cost.annotate(ranked)
+        # Watcher-facing order (2026-11-28, Josh): the board, the
+        # detailed-alert set, and the compact batches follow each name's
+        # cumulative touch-exit record (compass/smoothers_board_order),
+        # NOT cost order. Presentation only — no measurement consumes
+        # board position (the capped R0 arm and the R2/R4 test derive
+        # their own orderings from stored asks/marks). A missing or
+        # unreadable record falls back to pure cost order; board
+        # generation never fails over this.
+        record=board_order.resolve_record(db,c,VERSION)
+        ranked=board_order.presentation_order(ranked,record)
         for p in ranked:
             save(db,c,p)
-            # Top 10 by cost get individual detailed alerts; rest compact.
-            if p.get('cost_rank') and p['cost_rank']<=10:
+            # Top 10 by board order get individual detailed alerts; rest compact.
+            if board_order.is_detailed(p):
                 queue_signal(db,c,p,'entry',messages.entry(p),now,p['model_entry_time'])
         # Compact format for the rest of the board (split for Discord
         # 2000-char limit; batches of 20 since lines grew with the
         # ref/live stock segment)
-        compact=[p for p in ranked if not (p.get('cost_rank') and p['cost_rank']<=10)]
+        compact=[p for p in ranked if not board_order.is_detailed(p)]
         for i in range(0, len(compact), 20):
             batch=compact[i:i+20]
             lines=[compact_line(p) for p in batch]
