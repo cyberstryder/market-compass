@@ -20,7 +20,9 @@ instead of cheapest-to-trade. These tests pin:
    payloads are stamped, and a newer state-row record wins over the
    bundled seed.
 """
+import importlib.util
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -224,6 +226,45 @@ def test_entry_card_legacy_payload_unchanged():
     fields = {f['name']: f['value'] for f in embed['fields']}
     assert fields['Board Cost'].startswith('Cost #1 · Spread')
     assert 'Cheapest to trade first' in fields['Ranking']
+
+
+# ------------------------------------------------------- Weeklies PDF
+
+def _load_pdf_generator():
+    """The Monday PDF generator lives in the goal workspace, not the
+    repo; load it by path where it exists (local runs) and skip where
+    it does not (CI) or where reportlab is unavailable."""
+    path = (Path.home() / 'workspace' / 'goals'
+            / 'market-compass-trading-improvements' / 'hidden_files'
+            / 'weeklies-pdf' / 'generate_weeklies_pdf.py')
+    if not path.exists():
+        pytest.skip('Weeklies PDF generator not present in this environment')
+    try:
+        import reportlab  # noqa: F401
+    except ImportError:
+        pytest.skip('reportlab not available in this environment')
+    spec = importlib.util.spec_from_file_location('weeklies_pdf_gen', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_pdf_generator_text_follows_ordering_basis():
+    gen = _load_pdf_generator()
+    touch = [{'board_rank': 1, 't': 'AMD'}, {'board_rank': 2, 't': 'CAT'}]
+    assert gen.subtitle_text(touch).startswith('Ordered by touch-exit record')
+    assert 'cheapest' not in gen.subtitle_text(touch)
+    assert gen.top_rows_sentence(touch) == 'The top 10 of that order are rows 1\u201310.'
+    assert gen.ranking_label(touch).startswith('Ordered by each name')
+    # Rows sort by board_rank when present.
+    assert gen.rank_key({'board_rank': 2}) < gen.rank_key({'board_rank': 10})
+    assert gen.rank_key({'board_rank': 10}) < gen.rank_key({'cost_rank': 1})
+    legacy = [{'cost_rank': 1, 't': 'AMD'}]
+    assert gen.subtitle_text(legacy) == (
+        'Ranked by executable cost, cheapest first \u00b7 '
+        'Scored only \u2014 not a buy list')
+    assert gen.top_rows_sentence(legacy) == 'The 10 cheapest picks are rows 1\u201310.'
+    assert gen.ranking_label(legacy).startswith('Ranked by the board')
 
 
 # ------------------------------------------------- schedule end to end
