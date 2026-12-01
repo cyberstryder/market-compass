@@ -107,7 +107,8 @@ def test_record_logged_and_retrievable(db):
     assert len(rows) == 1
     rec = rows[0]['payload']
     assert rec['ticker'] == 'SPY' and rec['source'] == 'sal'
-    assert set(rec['pillars']) == {'apex', 'tape', 'gap', 'breakout', 'exposure'}
+    assert set(rec['pillars']) == {'apex', 'tape', 'gap', 'breakout', 'exposure',
+                                   'best_setups'}
 
 
 def seed_ict(db, c, det_key, rows, at=NOW):
@@ -253,6 +254,149 @@ def test_scoring_weights_unchanged(db):
     assert out_short['pillars']['gap']['alignment'] == 'contradicts'
     assert out_short['pillars']['breakout']['alignment'] == 'contradicts'
     assert out_short['evidence_score'] == -1.75
+
+
+def _bs_board(bullish=(), bearish=()):
+    """A Best Setups board payload in the shape get_best_setups returns."""
+    def row(ticker, side, rank):
+        return {'rank': rank, 'ticker': ticker, 'side': side,
+                'sector': 'Technology', 'agree': 4, 'against': 1, 'net': 3,
+                'boxes': {'flow': 'agree', 'chart': 'agree', 'events': 'none',
+                          'insider': 'none', 'smart': 'agree',
+                          'sector': 'agree', 'darkPool': 'info',
+                          'dealers': 'conflict'},
+                'plan': {'entryLow': 100.0, 'entryHigh': 102.0, 'stop': 95.0,
+                         'target': 115.0, 'ratio': 2.1, 'inZone': True}}
+    return {'bullish': [row(t, 'bullish', i + 1) for i, t in enumerate(bullish)],
+            'bearish': [row(t, 'bearish', i + 1) for i, t in enumerate(bearish)]}
+
+
+class _BsCfg:
+    matrix = 'test-key'
+    pick_backfill = False  # keep checks hermetic: no on-demand backfill
+
+
+def _stub_boards(monkeypatch, boards_map):
+    monkeypatch.setattr(pc.best_setups, '_fetch_boards',
+                        lambda api_key: boards_map)
+
+
+def test_best_setups_supports_same_side(db, monkeypatch):
+    _stub_boards(monkeypatch, {'today': _bs_board(bullish=['AAPL']),
+                               'swing': _bs_board()})
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'AAPL', 'long', 100.0, 115.0, 'sal',
+                       cfg=_BsCfg())
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'supports'
+    assert 'today' in sec['note'] and '#1' in sec['note']
+    assert '4 agree / 1 against (net 3)' in sec['note']
+    assert 'flow' in sec['note']  # agreeing boxes are named
+    assert sec['detail']['listed'] is True
+    assert sec['detail']['rank'] == 1
+    # Light touch: +0.25 like 'info', and not a counted voting pillar.
+    assert out['evidence_score'] == 0.25
+    assert out['pillars_counted'] == 0
+
+
+def test_best_setups_contradicts_opposite_side(db, monkeypatch):
+    _stub_boards(monkeypatch, {'today': _bs_board(bearish=['AAPL']),
+                               'swing': _bs_board()})
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'AAPL', 'long', 100.0, 115.0, 'sal',
+                       cfg=_BsCfg())
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'contradicts'
+    assert out['evidence_score'] == -0.25
+    assert out['pillars_counted'] == 0
+
+
+def test_best_setups_swing_only_listing(db, monkeypatch):
+    _stub_boards(monkeypatch, {'today': _bs_board(),
+                               'swing': _bs_board(bullish=['MSFT'])})
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'MSFT', 'long', 400.0, 430.0, 'sal',
+                       cfg=_BsCfg())
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'supports'
+    assert sec['detail']['horizon'] == 'swing'
+
+
+def test_best_setups_today_decides_swing_mentioned(db, monkeypatch):
+    # Listed bullish today, bearish on swing: 'today' decides the verdict,
+    # the swing listing is still named in the note.
+    _stub_boards(monkeypatch, {'today': _bs_board(bullish=['AAPL']),
+                               'swing': _bs_board(bearish=['AAPL'])})
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'AAPL', 'long', 100.0, 115.0, 'sal',
+                       cfg=_BsCfg())
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'supports'
+    assert 'Also listed bearish on the swing board' in sec['note']
+    assert sec['detail']['also_swing']['side'] == 'short'
+
+
+def test_best_setups_absent_no_data(db, monkeypatch):
+    _stub_boards(monkeypatch, {'today': _bs_board(bullish=['AAPL']),
+                               'swing': _bs_board(bearish=['SIG'])})
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'ZZZZ', 'long', 10.0, 12.0, 'sal',
+                       cfg=_BsCfg())
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'no_data'
+    assert sec['note'] == 'not on the TraderMatrix Best Setups board (today/swing)'
+    assert out['evidence_score'] == 0
+
+
+def test_best_setups_fetch_failure_no_data_no_raise(db, monkeypatch):
+    def boom(api_key):
+        raise RuntimeError('MCP unreachable')
+    monkeypatch.setattr(pc.best_setups, '_fetch_boards', boom)
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'AAPL', 'long', 100.0, 115.0, 'sal',
+                       cfg=_BsCfg())
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'no_data'
+    assert 'unavailable' in sec['note']
+    assert out['evidence_score'] == 0
+
+
+def test_best_setups_no_cfg_unavailable(db):
+    # No cfg (no API key): degrades to no_data, never raises.
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'AAPL', 'long', 100.0, 115.0, 'sal')
+    sec = out['pillars']['best_setups']
+    assert sec['alignment'] == 'no_data'
+    assert 'unavailable' in sec['note']
+
+
+def test_best_setups_absent_for_futures(db, monkeypatch):
+    _stub_boards(monkeypatch, {'today': _bs_board(bullish=['AAPL']),
+                               'swing': _bs_board()})
+    with db.tx() as c:
+        out = pc.check(db, c, NOW, 'MNQ', 'short', 30685.25, 30664.25,
+                       'stormzy', cfg=_BsCfg())
+    assert 'best_setups' not in out['pillars']
+    assert 'ict' in out['pillars']
+
+
+def test_best_setups_cache_freshness(db, monkeypatch):
+    calls = []
+
+    def counting_fetch(api_key):
+        calls.append(api_key)
+        return {'today': _bs_board(bullish=['AAPL']), 'swing': _bs_board()}
+    monkeypatch.setattr(pc.best_setups, '_fetch_boards', counting_fetch)
+    with db.tx() as c:
+        pc.check(db, c, NOW, 'AAPL', 'long', 100.0, 115.0, 'sal', cfg=_BsCfg())
+        pc.check(db, c, NOW + 60, 'AAPL', 'long', 100.0, 115.0, 'sal',
+                 cfg=_BsCfg())
+    # Second check inside the 15-minute TTL served the state-row cache.
+    assert len(calls) == 1
+    with db.tx() as c:
+        data = pc.best_setups.boards(db, c, _BsCfg(),
+                                     NOW + pc.best_setups.CACHE_TTL + 1)
+    assert data is not None and len(calls) == 2  # stale cache refetches
 
 
 def test_check_stores_setup_metadata(db):

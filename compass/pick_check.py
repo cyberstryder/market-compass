@@ -7,6 +7,7 @@ logged so analyst hit rates can be measured later.
 import time
 
 from . import apex_magnet, tape_confirmed, gap_continuation, breakouts
+from . import best_setups
 from .instruments import FUTURES, future_root
 
 LONG = {'long', 'bullish', 'call', 'calls', 'c'}
@@ -248,6 +249,75 @@ def _breakout_section(display, symbol, direction):
             'basis': 'Close-only 20/50/253-session range breaks and 15-session triangle coils, 1.5× volume.'}
 
 
+def _best_setups_section(db, c, cfg, symbol, direction, now):
+    """TraderMatrix Best Setups convergence board as one evidence pillar.
+
+    Equity picks only — check() adds this pillar only for non-futures
+    picks. A listing on the pick's side supports, a listing on the
+    opposite side contradicts, absence from both horizons is no_data.
+    Boards are cached 15 minutes (see best_setups.boards); any fetch
+    failure degrades to no_data with an 'unavailable' note. Never raises.
+
+    Horizon choice: when a ticker is listed on both horizons, the 'today'
+    board decides the verdict — it is the same-day convergence read a
+    pick check is judging. The swing listing is still named in the note
+    and detail whenever present, including when it disagrees.
+    """
+    basis = ('TraderMatrix Best Setups board (today + swing horizons): '
+             'tickers where several independent TM scanners agree on a '
+             'direction, ranked with agree/against box counts.')
+    try:
+        data = best_setups.boards(db, c, cfg, now)
+    except Exception:  # noqa: BLE001 - boards() swallows already; belt+braces
+        data = None
+    if not data:
+        return {'alignment': 'no_data',
+                'note': 'TraderMatrix Best Setups unavailable for this check.',
+                'detail': {'listed': False, 'unavailable': True},
+                'basis': basis}
+    hits = best_setups.find(symbol, data.get('boards'))
+    if not hits:
+        return {'alignment': 'no_data',
+                'note': 'not on the TraderMatrix Best Setups board (today/swing)',
+                'detail': {'listed': False},
+                'basis': basis}
+    primary = 'today' if 'today' in hits else 'swing'
+    other = 'swing' if primary == 'today' else 'today'
+    hit = hits[primary]
+    row = hit['row']
+    side_word = 'bullish' if hit['side'] == 'long' else 'bearish'
+    boxes = row.get('boxes') or {}
+    agreeing = sorted(k for k, v in boxes.items() if v == 'agree')
+    conflicting = sorted(k for k, v in boxes.items() if v == 'conflict')
+    note = ('Best Setups %s #%s %s: %s agree / %s against (net %s); '
+            'agreeing boxes: %s.' % (
+                primary, row.get('rank'), side_word, row.get('agree'),
+                row.get('against'), row.get('net'),
+                ', '.join(agreeing) if agreeing else 'none'))
+    if other in hits:
+        orow = hits[other]['row']
+        oside = 'bullish' if hits[other]['side'] == 'long' else 'bearish'
+        note += ' Also listed %s on the %s board at #%s.' % (
+            oside, other, orow.get('rank'))
+    plan = row.get('plan') or {}
+    detail = {'listed': True, 'horizon': primary, 'rank': row.get('rank'),
+              'side': hit['side'], 'sector': row.get('sector'),
+              'agree': row.get('agree'), 'against': row.get('against'),
+              'net': row.get('net'), 'boxes_agree': agreeing,
+              'boxes_conflict': conflicting,
+              'plan': {k: plan.get(k) for k in
+                       ('entryLow', 'entryHigh', 'stop', 'target', 'ratio')}
+                      if plan else None,
+              'fetched_at': data.get('fetched_at')}
+    if other in hits:
+        orow = hits[other]['row']
+        detail['also_' + other] = {'rank': orow.get('rank'),
+                                   'side': hits[other]['side'],
+                                   'net': orow.get('net')}
+    return {'alignment': 'supports' if hit['side'] == direction else 'contradicts',
+            'note': note, 'detail': detail, 'basis': basis}
+
+
 def _exposure_section(db, c, symbol):
     raw = {k[9:]: v for k, v in db.prefix(c, 'exposure:').items()}
     hit = None
@@ -333,6 +403,11 @@ def check(db, c, now, ticker, direction, entry=None, target=None, source='',
     }
     if _futures_root(symbol):
         pillars['ict'] = _ict_section(db, c, symbol, direction, now)
+    else:
+        # Best Setups is an equity board; futures picks skip it cleanly,
+        # the mirror of the ICT pillar being futures-only.
+        pillars['best_setups'] = _best_setups_section(db, c, cfg, symbol,
+                                                      direction, now)
     backfilled = []
     if cfg is not None and getattr(cfg, 'pick_backfill', True):
         pillars, backfilled, bf_spot = _maybe_backfill(
@@ -342,9 +417,21 @@ def check(db, c, now, ticker, direction, entry=None, target=None, source='',
     # Fractional evidence scoring (2026-10-01): 'info' contributes +0.25 so
     # real-but-unconfirmed evidence (institutional flow, GEX data) separates
     # from true no-data. 'supports' stays +1, 'contradicts' stays -1.
+    # Best Setups (2026-11-30) gets the same light touch as 'info': its
+    # supports/contradicts verdict contributes only ±0.25 and is not a
+    # counted voting pillar — vendor convergence context, never a gate.
     for_code = {'supports': 1, 'neutral': 0, 'info': 0.25, 'no_data': 0, 'contradicts': -1}
-    score = sum(for_code[p['alignment']] for p in pillars.values())
-    counted = sum(1 for p in pillars.values() if p['alignment'] not in ('no_data', 'info'))
+    score, counted = 0.0, 0
+    for name, p in pillars.items():
+        if name == 'best_setups':
+            if p['alignment'] == 'supports':
+                score += 0.25
+            elif p['alignment'] == 'contradicts':
+                score -= 0.25
+            continue
+        score += for_code[p['alignment']]
+        if p['alignment'] not in ('no_data', 'info'):
+            counted += 1
 
     record = {'ticker': symbol, 'direction': direction, 'entry': entry, 'target': target,
               'source': str(source or '')[:120], 'at': now, 'spot': spot,
