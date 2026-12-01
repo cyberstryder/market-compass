@@ -764,3 +764,66 @@ def test_pre_fix_refused_state_verifies_fresh(db, s3):
     r = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r['deleted_this_call'] == 3 and r['status'] == 'done'
     assert count_kind(db, 'bar') == 0
+
+
+def test_slow_head_week_does_not_starve_the_queue(db, s3):
+    """Regression (2026-11-30, daily/2025-W47 live): the oldest week's
+    rows were panel_backfill inserts — ts in Nov 2025 but ids at the
+    top of the table — so its id band resolved to garbage (band_hi=1)
+    and the delete walk degraded to a full-table crawl that deletes 0
+    rows per call for dozens of calls. Selection was strictly
+    oldest-first, so that one slow week starved every week behind it
+    (11 quote periods, ~59.9M rows) indefinitely. Selection now
+    rotates: a candidate that was just served yields the next call to
+    the next candidate, so the queue drains around a slow week.
+
+    Local shape: week A is mid-deletion with expected rows the walk
+    cannot reach this call (none in the table — the crawl finds
+    nothing yet); week B is a normal verified week behind it. B must
+    complete within a few calls while A is still crawling."""
+    ts_a = NOW - 500 * DAY
+    pstr_a = archive_week(db, s3, 'bar', ts_a, rows=3)
+    seed_deleting(db, 'bar', pstr_a, deleted=0, expected=3)
+    ts_b = NOW - 400 * DAY
+    for i in range(3):
+        add_event(db, 'bar', ts_b + i * 60)
+    pstr_b = archive_week(db, s3, 'bar', ts_b, rows=3)
+    served = []
+    for _ in range(4):
+        r = apc.prune_next(db, s3, BUCKET, now=NOW, row_budget=50)
+        served.append((r['kind'], r['period']))
+        states = apc._prune_states(apc._all_copy_state(db))
+        if states.get(('bar', pstr_b), {}).get('status') == 'done':
+            break
+    states = apc._prune_states(apc._all_copy_state(db))
+    assert states[('bar', pstr_b)]['status'] == 'done'
+    assert count_kind(db, 'bar') == 0  # B's rows deleted
+    # A was served, crawled, and is still in flight — not done, not
+    # refused, and crucially not the only week ever served.
+    assert states[('bar', pstr_a)]['status'] == 'deleting'
+    assert served[0] == ('bar', pstr_a)
+    assert ('bar', pstr_b) in served
+    status = apc.prune_status(db)
+    assert status['periods_done'] == 1 and status['rows_deleted'] == 3
+
+
+def test_rotation_alternates_between_healthy_weeks(db, s3):
+    """Two ordinary prunable weeks are served in turn, not drained
+    strictly oldest-first: with a per-call budget below either week's
+    size, deletions alternate A, B, A, B until both complete."""
+    ts_a = NOW - 500 * DAY
+    for i in range(4):
+        add_event(db, 'bar', ts_a + i * 60)
+    pstr_a = archive_week(db, s3, 'bar', ts_a, rows=4)
+    ts_b = NOW - 400 * DAY
+    for i in range(4):
+        add_event(db, 'bar', ts_b + i * 60)
+    pstr_b = archive_week(db, s3, 'bar', ts_b, rows=4)
+    served = []
+    for _ in range(4):
+        r = apc.prune_next(db, s3, BUCKET, now=NOW, row_budget=2)
+        served.append((r['period'], r['deleted_this_call']))
+    assert served == [(pstr_a, 2), (pstr_b, 2), (pstr_a, 2), (pstr_b, 2)]
+    status = apc.prune_status(db)
+    assert status['periods_done'] == 2 and status['rows_deleted'] == 8
+    assert count_kind(db, 'bar') == 0

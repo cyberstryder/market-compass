@@ -133,6 +133,30 @@ def _set_prune_state(db, kind, period_str, value):
         db.put(c, f"{PRUNE_PREFIX}{kind}:{period_str}", value)
 
 
+# Round-robin selection state: the (kind, period) the previous
+# prune_next call served, so the next call serves the candidate after
+# it (see _prune_next_locked). The key is deliberately NOT under
+# PRUNE_PREFIX and does not parse as a progress record (two
+# colon-separated parts, not three), so prune_status / coverage /
+# verify_sample never see it.
+_ROTATION_KEY = 'copy-archive:prune-rotation'
+
+
+def _rotation_last(state):
+    rec = state.get(_ROTATION_KEY)
+    if isinstance(rec, dict):
+        kind, pstr = rec.get('kind'), rec.get('period')
+        if kind and pstr:
+            return (kind, pstr)
+    return None
+
+
+def _set_rotation(db, kind, pstr):
+    with db.tx() as c:
+        db.put(c, _ROTATION_KEY,
+               {'kind': kind, 'period': pstr, 'at': time.time()})
+
+
 _HASH_CHUNK = 64 * 1024 * 1024  # 64 MiB ranged reads
 
 
@@ -641,10 +665,13 @@ def _band_for(db, kind, pstr, st, ws, we):
 
 
 def prune_next(db, client, bucket, now=None, row_budget=50000):
-    """Verify (once) and delete one batch of the oldest prunable week.
+    """Verify (once) and delete one batch of a prunable week.
 
-    Returns a summary dict; 'idle' when nothing prunable remains. Refusals
-    are sticky per week and never block other weeks. Verification runs on
+    Candidates are served round-robin (oldest-first rotation order,
+    banked in prune state) so no single slow week can starve the
+    queue. Returns a summary dict; 'idle' when nothing prunable
+    remains. Refusals are sticky per week and never block other
+    weeks. Verification runs on
     a background thread (see module note): a call that kicks one off
     waits inline briefly, then returns action='verifying'; a call that
     finds another chunk in flight returns action='busy'."""
@@ -683,8 +710,28 @@ def _prune_next_locked(db, client, bucket, now=None, row_budget=50000):
         candidates.append((pstr, kind, rec, st))
     if not candidates:
         return {'ok': True, 'action': 'idle', **prune_status(db)}
-    candidates.sort()  # oldest ISO week first
-    pstr, kind, rec, st = candidates[0]
+    candidates.sort()  # oldest ISO week first — the rotation order
+    # Round-robin selection (2026-11-30): strictly oldest-first let
+    # one slow week starve the whole queue. daily/2025-W47's rows
+    # were panel_backfill inserts (ts in Nov 2025, ids at the top of
+    # the table), so its id band resolved to garbage (band_hi=1) and
+    # the delete walk degraded to a banked full-table crawl deleting
+    # 0 rows per call — while 11 quote periods (~59.9M rows) waited
+    # behind it, exactly as a refusal would not (refusals are skipped
+    # per week; slowness was not). The banked rotation pointer serves
+    # the candidate after the last-served one, wrapping at the end,
+    # so every prunable week gets its turn and a slow week delays
+    # only itself. A last-served week that has since completed or
+    # been refused (no longer a candidate) restarts at the oldest.
+    idx = 0
+    last = _rotation_last(state)
+    if last is not None:
+        for i, (cpstr, ckind, _rec, _st) in enumerate(candidates):
+            if (ckind, cpstr) == last:
+                idx = (i + 1) % len(candidates)
+                break
+    pstr, kind, rec, st = candidates[idx]
+    _set_rotation(db, kind, pstr)
     _DIAG.info('PRUNE-DIAG candidate kind=%s period=%s status=%s '
                'deleted=%s cursor=%s band_hi=%s expected=%s',
                kind, pstr, (st or {}).get('status'),
