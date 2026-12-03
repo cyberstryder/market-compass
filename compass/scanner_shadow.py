@@ -222,7 +222,8 @@ def _tm_gex_stamps(db, c, underlying, now):
 
 
 def new_record(db, c, key, payload, family, underlying, symbol, entry, now,
-               alert_ts, flatten_at, alert_key=None, quote=None):
+               alert_ts, flatten_at, alert_key=None, quote=None,
+               pub_fields=None):
     """Build the shadow record for one non-seated scanner alert. `entry`
     is the fresh-quote hypothetical entry (ask + slippage) or None when
     no fresh quote existed — then the record is a data gap from birth
@@ -270,6 +271,13 @@ def new_record(db, c, key, payload, family, underlying, symbol, entry, now,
     if rec["entry_quote"] and rec["entry_quote"].get("ask") is not None:
         rec["planned_max_loss"] = odte_book.planned_max_loss(
             rec["entry_quote"]["ask"])
+    if pub_fields:
+        # Dual-ruler (2026-12-03): the setup's published levels,
+        # extracted and sanity-checked by the caller
+        # (zero_dte_paper._open_scanner). update() below maintains
+        # the published-ruler outcome (pub_pnl / pub_exit_reason /
+        # pub_data_gap) on the record alongside the bracket outcome.
+        rec.update(pub_fields)
     if entry is None:
         rec.update(exit=None, exited_at=now, pnl=None, data_gap=True,
                    exit_reason="entry quote unavailable (data gap)")
@@ -426,6 +434,29 @@ def update(db, c, now):
                  exit_quote_age_s=round(quote_age, 1))
         db.put(c, key, t)
         closed += 1
+    # Dual-ruler maintenance (2026-12-03): a shadow record stamped
+    # with published levels keeps a pending published-ruler outcome
+    # until it resolves — possibly AFTER the primary close, since
+    # the published deadline is usually the session close while the
+    # bracket flattens at 2:55. This is the direct book's own
+    # maintenance (zp._update_pub_shadow, called from _update_open
+    # for trade:0dte- records): identical quote stream, exit pricing
+    # (bid - SLIPPAGE), fees and gap conventions, and it never
+    # touches the primary outcome fields. Born-gap records (no
+    # entry) have nothing to score against and are skipped.
+    for key, t in records.items():
+        if not isinstance(t, dict) or t.get("entry") is None:
+            continue
+        if _num(t.get("pub_stop")) is None \
+                or _num(t.get("pub_target")) is None \
+                or t.get("pub_exit_reason") is not None:
+            continue
+        q = zp._fresh_quote(db, c, t.get("symbol"), now, max_age=300)
+        if q and (_num(q.get("ts")) or 0) > (_num(t.get("last_quote_ts")) or 0):
+            t["last_quote_ts"] = _num(q.get("ts"))
+            t["last_bid"] = _num(q.get("bid"))
+            db.put(c, key, t)
+        zp._update_pub_shadow(db, c, key, t, q, now)
     try:
         _crosscheck(db, c, now)
     except Exception:

@@ -245,6 +245,38 @@ def _open_scanner(db, c, now, flatten_at, cfg=None):
             symbol = (o or {}).get("symbol")
         if not symbol:
             continue
+        # Dual-ruler scoring (2026-11-25): the setup's published premium
+        # stop/target and exit deadline, captured for the parallel
+        # published-ruler outcome (pub_* keys on the record). Two
+        # producer namings: the setup-study trial payload carries the
+        # simulation.bracket premium levels as 'stop' / 'target' with
+        # the session-close 'flatten_at'; idea-style payloads carry
+        # 'premium_stop' / 'premium_target' / 'exit_deadline'. Same
+        # precedence alert_ownership's format_message renders with.
+        # Extracted BEFORE the seat/shadow branch (2026-12-03 fix):
+        # since the 2026-11-01 respec, unseated funnel trades book as
+        # shadow records, so the levels must be stamped there too —
+        # stamping only the fall-through booking below left the
+        # dual-ruler population permanently empty (the shadow record
+        # carried no levels, its outcome was never maintained, and
+        # simple.py never read the shadow prefix). Levels absent or
+        # failing the 0 < stop < target sanity check -> bracket-only
+        # scoring, exactly as before.
+        pub_stop = _num(payload.get("premium_stop"))
+        if pub_stop is None:
+            pub_stop = _num(payload.get("stop"))
+        pub_target = _num(payload.get("premium_target"))
+        if pub_target is None:
+            pub_target = _num(payload.get("target"))
+        pub_deadline = _num(payload.get("exit_deadline"))
+        if pub_deadline is None:
+            pub_deadline = _num(payload.get("flatten_at"))
+        pub_fields = None
+        if (pub_stop is not None and pub_target is not None
+                and 0 < pub_stop < pub_target):
+            pub_fields = {"pub_stop": pub_stop, "pub_target": pub_target}
+            if pub_deadline is not None:
+                pub_fields["pub_deadline"] = pub_deadline
         key = "trade:0dte-scan-%s" % (r.get("key") or int(ts))
         if family is not None:
             # Unified booking gates (respec 2026-11-01, section 7): ONE
@@ -283,7 +315,7 @@ def _open_scanner(db, c, now, flatten_at, cfg=None):
                             db, c, skey, payload, family,
                             contract.get("underlying"), symbol, None,
                             now, ts, flatten_at, alert_key=r.get("key"),
-                            quote=raw_q)
+                            quote=raw_q, pub_fields=pub_fields)
                         _open(db, c, skey, rec)
                 continue
             gate_ok, gate_why, gate_det = odte_book.evaluate_candidate(
@@ -307,7 +339,8 @@ def _open_scanner(db, c, now, flatten_at, cfg=None):
                     rec = scanner_shadow.new_record(
                         db, c, skey, payload, family,
                         contract.get("underlying"), symbol, entry, now,
-                        ts, flatten_at, alert_key=r.get("key"), quote=q)
+                        ts, flatten_at, alert_key=r.get("key"), quote=q,
+                        pub_fields=pub_fields)
                     rec["selection_quote"] = payload.get("selection_quote")
                     try:
                         from .entry_evidence import build as _build_evidence
@@ -337,25 +370,9 @@ def _open_scanner(db, c, now, flatten_at, cfg=None):
             planned = None
         entry = _num(q.get("ask")) + SLIPPAGE
         dte = odte_book.contract_dte(contract.get("expiry"), now)
-        # Dual-ruler scoring (2026-11-25): the setup's published premium
-        # stop/target and exit deadline, captured for the parallel
-        # shadow outcome _update_open maintains (pub_* keys on the
-        # record). Two producer namings: the setup-study trial payload
-        # carries the simulation.bracket premium levels as 'stop' /
-        # 'target' with the session-close 'flatten_at'; idea-style
-        # payloads carry 'premium_stop' / 'premium_target' /
-        # 'exit_deadline'. Same precedence alert_ownership's
-        # format_message renders with. Levels absent -> bracket-only
-        # scoring, exactly as before.
-        pub_stop = _num(payload.get("premium_stop"))
-        if pub_stop is None:
-            pub_stop = _num(payload.get("stop"))
-        pub_target = _num(payload.get("premium_target"))
-        if pub_target is None:
-            pub_target = _num(payload.get("target"))
-        pub_deadline = _num(payload.get("exit_deadline"))
-        if pub_deadline is None:
-            pub_deadline = _num(payload.get("flatten_at"))
+        # Dual-ruler levels were extracted above, before the
+        # seat/shadow branch (pub_fields); _update_open maintains the
+        # published-ruler shadow outcome on this record.
         rec = {
             "id": key, "kind": "scanner", "symbol": symbol,
             "family": family,
@@ -386,12 +403,8 @@ def _open_scanner(db, c, now, flatten_at, cfg=None):
             rec["evidence"] = _build_evidence(db, c, contract.get("underlying"), now)
         except Exception:
             rec["evidence"] = None
-        if (pub_stop is not None and pub_target is not None
-                and 0 < pub_stop < pub_target):
-            rec["pub_stop"] = pub_stop
-            rec["pub_target"] = pub_target
-            if pub_deadline is not None:
-                rec["pub_deadline"] = pub_deadline
+        if pub_fields:
+            rec.update(pub_fields)
         if _open(db, c, key, rec):
             opened += 1
     return opened

@@ -883,6 +883,39 @@ def _0dte(db, c, now):
                 pre_evidence_count += 1
                 continue
             open_count += 1
+    # Dual-ruler, shadow population (2026-12-03): since the 2026-11-01
+    # respec, unseated funnel trades book as scanner_shadow records
+    # (shadow:0dte-), not trade:0dte- records — in the current
+    # configuration that is EVERY funnel trade. Records stamped with
+    # published levels feed ONLY the dual-ruler arms below (the shadow
+    # book keeps its own scorecard under tracking.scanner; nothing
+    # here enters per_kind, the headline totals, or the P&L calendar).
+    # The gates mirror the direct population above, as faithfully as
+    # the shadow record shape allows: closed, non-data_gap, carrying
+    # the evidence snapshot the fresh-quote shadow branch stamps at
+    # booking, with a numeric pub_target. The bracket arm reads the
+    # shadow record's own outcome; the published arm reads its pub_*
+    # outcome once resolved as a measured (non-gap) exit.
+    try:
+        shadow_recs = db.prefix(c, "shadow:0dte-")
+    except Exception:
+        shadow_recs = {}
+    for t in shadow_recs.values():
+        if not isinstance(t, dict):
+            continue
+        if t.get("status") != "closed" or t.get("data_gap"):
+            continue
+        if not isinstance(t.get("evidence"), dict):
+            continue
+        if _num(t.get("pub_target")) is None:
+            continue
+        pnl = _num(t.get("pnl"))
+        dual_bracket.append((pnl is not None and pnl > 0, pnl))
+        if (t.get("pub_exit_reason") is not None
+                and not t.get("pub_data_gap")):
+            pub_pnl = _num(t.get("pub_pnl"))
+            if pub_pnl is not None:
+                dual_published.append((pub_pnl > 0, pub_pnl))
     all_trades = [t for v in per_kind.values() for t in v]
     stats = _stats(all_trades)
     stats["open"] = open_count

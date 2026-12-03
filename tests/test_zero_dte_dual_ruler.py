@@ -18,7 +18,8 @@ import time
 import pytest
 
 from compass.store import Store
-from compass import simple, zero_dte_paper
+from compass import scanner_shadow, simple, zero_dte_paper
+from test_scanner_shadow_split import _seed_daily
 # Register every table simple.summary reads on the shared metadata
 # before any Store initializes (same block as test_gap_fixes).
 import compass.option_ideas  # noqa: F401
@@ -282,3 +283,149 @@ def test_simple_0dte_dual_ruler_block(db):
     # Existing headline values are untouched by the new block: the
     # scorecard still counts all four measured scanner trades.
     assert out['types']['0dte']['stats']['tracked'] == 4
+
+
+# ------------------------------------------------------- shadow-book path
+# The production path since the 2026-11-01 respec — and the blind spot
+# in the tests above: they seed alerts with NO 'rule', so alert_family()
+# returns None and every one takes the direct-booking path. Real funnel
+# payloads always carry 'rule' (setup_study copies it from the scanner
+# signal); a scanner-family alert whose cell is unseated books as a
+# scanner_shadow record instead. Before the 2026-12-03 fix those
+# records carried no pub_* levels, had no published outcome maintained,
+# and were never read by the dual-ruler aggregation — the block stayed
+# empty in production while every test passed.
+
+def _seed_funnel_alert(db, c, now, key="evt-shadow", quote=True, **levels):
+    """The real funnel payload shape: scanner family + published levels
+    at the payload top level. trend_pullback is a BARRED family and
+    nobody is seated, so this deterministically takes the shadow path.
+    The seeded daily history gives range20 = 3% so the G3 gate passes
+    (ask/spot = 2.1/250 <= range20/2), as in the shadow-split tests."""
+    db.put(c, "zero_dte_paper:scan_ts", now - 3600)
+    payload = {
+        "status": "option_setup_new",
+        "rule": "trend_pullback",
+        "strategy": "0dte-compass-scanner-v2:trend_pullback",
+        "signal_price": 250.0,
+        "underlying_invalidation": 245.0,
+        "publication": {
+            "category": "options_0dte",
+            "contract": {"symbol": OPT, "underlying": "KO",
+                         "strike": 98, "type": "call",
+                         "expiry": "2026-11-25"},
+            "status": "option_setup_new",
+        },
+    }
+    payload.update(levels)
+    db.append(c, "alert", "setup_study", OPT, now - 5, payload, key=key)
+    _seed_daily(db, c, "KO", now)
+    if quote:
+        db.put(c, "quote:" + OPT, {"ts": now, "bid": 2.0, "ask": 2.1})
+
+
+def test_shadow_path_end_to_end_populates_dual_ruler(db):
+    now = time.time()
+    skey = scanner_shadow.SHADOW_PREFIX + "scan-evt-shadow"
+    with db.tx() as c:
+        _seed_funnel_alert(db, c, now, stop=1.50, target=3.10,
+                           flatten_at=now + 7200)
+        opened = zero_dte_paper._open_scanner(db, c, now, now + 3600)
+        # No direct booking happened: the trade lives in the shadow
+        # book, WITH its published levels stamped (the fix).
+        assert opened == 0
+        assert db.get(c, "trade:0dte-scan-evt-shadow") is None
+        rec = db.get(c, skey)
+        assert rec["kind"] == "scanner_shadow"
+        assert rec["entry"] == pytest.approx(2.11)  # ask 2.10 + 1c
+        assert rec["pub_stop"] == 1.50
+        assert rec["pub_target"] == 3.10
+        assert rec["pub_deadline"] == now + 7200
+        # Published target 3.10 is crossed while the bracket's +50%
+        # (3.165) is not: the pub outcome resolves on the shadow
+        # record while its primary rides on.
+        db.put(c, "quote:" + OPT,
+               {"ts": now + 600, "bid": 3.12, "ask": 3.15})
+        scanner_shadow.update(db, c, now + 600)
+        rec = db.get(c, skey)
+        assert rec["status"] == "open"
+        assert rec["pub_exit_reason"] == "published target"
+        assert rec["pub_exit"] == pytest.approx(3.11)  # bid - 1c
+        assert rec["pub_pnl"] == pytest.approx(98.70)
+        assert rec["pub_data_gap"] is False
+        # The bracket flatten closes the primary; the pub outcome
+        # already recorded stands.
+        db.put(c, "quote:" + OPT,
+               {"ts": now + 3600, "bid": 2.50, "ask": 2.53})
+        scanner_shadow.update(db, c, now + 3600)
+        rec = db.get(c, skey)
+        assert rec["status"] == "closed"
+        assert rec["exit_reason"] == "session flatten"
+        assert rec["pnl"] == pytest.approx(36.70)
+        assert rec["data_gap"] is False
+        out = simple.summary(db, c, now + 3600)
+    dual = out['types']['0dte']['stats']['dual_ruler']
+    b = dual['bracket']
+    assert b['tracked'] == 1 and b['wins'] == 1
+    assert b['pnl'] == pytest.approx(36.70)
+    p = dual['published']
+    assert p['tracked'] == 1 and p['wins'] == 1
+    assert p['pnl'] == pytest.approx(98.70)
+    # The shadow trade feeds ONLY the dual-ruler arms: the headline
+    # scorecard (which reads the direct book) still counts nothing.
+    assert out['types']['0dte']['stats']['tracked'] == 0
+
+
+def test_shadow_pub_outcome_resolves_after_primary_close(db):
+    # The NFLX/HIMS shape: the published deadline (session close,
+    # payload flatten_at) falls AFTER the bracket's 2:55 flatten, so
+    # the published ruler can only resolve once the primary is closed.
+    now = time.time()
+    skey = scanner_shadow.SHADOW_PREFIX + "scan-evt-shadow"
+    with db.tx() as c:
+        _seed_funnel_alert(db, c, now, stop=1.50, target=3.10,
+                           flatten_at=now + 7200)
+        zero_dte_paper._open_scanner(db, c, now, now + 3600)
+        db.put(c, "quote:" + OPT,
+               {"ts": now + 1800, "bid": 2.50, "ask": 2.53})
+        scanner_shadow.update(db, c, now + 1800)
+        db.put(c, "quote:" + OPT,
+               {"ts": now + 3600, "bid": 2.50, "ask": 2.53})
+        scanner_shadow.update(db, c, now + 3600)
+        rec = db.get(c, skey)
+        assert rec["status"] == "closed"
+        assert rec["pnl"] == pytest.approx(36.70)
+        assert "pub_exit_reason" not in rec  # deadline still ahead
+        db.put(c, "quote:" + OPT,
+               {"ts": now + 5400, "bid": 3.15, "ask": 3.18})
+        scanner_shadow.update(db, c, now + 5400)
+        rec = db.get(c, skey)
+    assert rec["pub_exit_reason"] == "published target"
+    assert rec["pub_exit"] == pytest.approx(3.14)
+    assert rec["pub_pnl"] == pytest.approx(101.70)
+    assert rec["pub_data_gap"] is False
+    # Primary outcome untouched by the shadow outcome's later resolution.
+    assert rec["exit"] == pytest.approx(2.49)
+    assert rec["pnl"] == pytest.approx(36.70)
+
+
+def test_shadow_quote_gate_failure_stamps_levels_but_stays_unmeasured(db):
+    # The second shadow branch: the booking quote fails the 60s
+    # freshness gate, so the record is a data gap from birth. The
+    # levels are still stamped (they are what the alert published),
+    # but a born-gap record never enters the dual-ruler population.
+    now = time.time()
+    skey = scanner_shadow.SHADOW_PREFIX + "scan-evt-shadow"
+    with db.tx() as c:
+        _seed_funnel_alert(db, c, now, quote=False, stop=1.50,
+                           target=3.10, flatten_at=now + 7200)
+        db.put(c, "quote:" + OPT,
+               {"ts": now - 3600, "bid": 2.0, "ask": 2.1})
+        zero_dte_paper._open_scanner(db, c, now, now + 3600)
+        rec = db.get(c, skey)
+        assert rec["status"] == "closed" and rec["data_gap"] is True
+        assert rec["pub_stop"] == 1.50
+        assert rec["pub_target"] == 3.10
+        assert rec["pub_deadline"] == now + 7200
+        out = simple.summary(db, c, now)
+    assert "dual_ruler" not in out['types']['0dte']['stats']
