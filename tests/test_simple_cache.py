@@ -35,9 +35,10 @@ def test_simple_route_payload_shape_unchanged(tmp_path, monkeypatch):
     r = client.get('/api/simple')
     assert r.status_code == 200
     body = r.json()
-    assert set(body.keys()) == {'asof', 'types', 'tracking'}
+    assert set(body.keys()) == {'asof', 'types', 'tracking', 'glance'}
     assert set(body['tracking'].keys()) == {
-        'futures_sweep', 'mym_tom', 'stock_sweeps', 'scanner', 'iceberg'}
+        'futures_sweep', 'futures_week', 'mym_tom', 'stock_sweeps',
+        'scanner', 'iceberg'}
 
 
 def test_simple_route_caches_within_ttl(tmp_path, monkeypatch):
