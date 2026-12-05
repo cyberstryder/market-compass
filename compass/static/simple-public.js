@@ -1,5 +1,6 @@
-/* Market Compass public results page — plain-English layout, real data.
-   Reads /api/simple (scoreboards + drill-downs) and /api/simple/calendar. */
+/* Market Compass public results page — plain-English accordion layout.
+   Reads /api/simple (scoreboards, week history, futures week, tracking)
+   and /api/simple/calendar; detail levels load /api/simple/detail. */
 (function(){
 'use strict';
 
@@ -12,7 +13,7 @@ var TYPES = [
   { id:'flowPulse', label:'Flow Pulse',  api:'flow_pulse' }
 ];
 var TYPE_LABEL = { smoothers:'Weeklies', futures:'Futures', zeroDte:'0DTE', swings:'Swings', flowPulse:'Flow Pulse' };
-var DOLLAR = ['smoothers','futures','flowPulse','zeroDte','swings']; /* mockup ids that carry P&L */
+var DOLLAR = ['smoothers','futures','flowPulse','zeroDte','swings']; /* ids that carry P&L */
 
 var activeFilter = 'all';
 var selectedDay = null;
@@ -49,260 +50,361 @@ function fmtDayLong(key){
   return d.toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric', year:'numeric' });
 }
 
-function monthDays(){
-  var prefix = monthStr() + '-';
-  return Object.keys(calDays).filter(function(k){ return k.indexOf(prefix) === 0; });
-}
-
-/* ---------------- today strip ---------------- */
-function dayPnl(key){
-  var d = calDays[key]; if(!d) return 0;
-  var t = 0;
-  DOLLAR.forEach(function(id){ var k = TYPES.filter(function(x){return x.id===id;})[0].api; if(d[k]) t += (d[k].pnl || 0); });
-  return t;
-}
-function daySetups(key){
-  var d = calDays[key]; if(!d) return 0;
-  return (d['0dte'] ? d['0dte'].count : 0);
-}
+/* ---------------- today strip (from /api/simple glance) ---------------- */
 function renderToday(){
-  var t = todayKey();
-  var label = fmtDay(t);
-  document.getElementById('t0l').textContent = 'Today · ' + label;
-  var pv = dayPnl(t), ps = daySetups(t);
+  var g = SUMMARY && SUMMARY.glance;
+  var strip = document.getElementById('todayStrip');
+  if(!g){ strip.style.display = 'none'; return; }
+  document.getElementById('t0l').textContent = 'Today · ' + fmtDay(g.today.date);
   var v0 = document.getElementById('t0v');
-  v0.textContent = money(pv); v0.className = signCls(pv);
+  v0.textContent = money(g.today.pnl); v0.className = signCls(g.today.pnl);
+  var ps = g.today.setups || 0;
   document.getElementById('t0s').textContent = ps + (ps === 1 ? ' setup logged' : ' setups logged') + ' today';
 
-  /* week to date (Mon..today) */
-  var now = new Date(); var dow = (now.getDay()+6)%7; /* Mon=0 */
-  var monday = new Date(now); monday.setDate(now.getDate()-dow);
-  var wv = 0, wdays = 0;
-  for(var i=0;i<=dow;i++){
-    var dd = new Date(monday); dd.setDate(monday.getDate()+i);
-    var k = dd.getFullYear()+'-'+String(dd.getMonth()+1).padStart(2,'0')+'-'+String(dd.getDate()).padStart(2,'0');
-    if(calDays[k]){ wv += dayPnl(k); wdays++; }
-  }
   var v1 = document.getElementById('t1v');
-  v1.textContent = money(wv); v1.className = signCls(wv);
-  document.getElementById('t1s').textContent = wdays + (wdays===1?' trading day':' trading days') + ' so far';
+  v1.textContent = money(g.week.pnl); v1.className = signCls(g.week.pnl);
+  document.getElementById('t1s').textContent = g.week.days + (g.week.days === 1 ? ' trading day' : ' trading days') + ' so far';
 
-  /* month (displayed month only — calDays also holds the previous month for the grid) */
-  var mv = 0, mdays = 0;
-  monthDays().forEach(function(k){ mv += dayPnl(k); if(calDays[k]) mdays++; });
   var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  document.getElementById('t2l').textContent = months[calMonth-1] + ' so far';
+  var mIdx = Number(g.today.date.slice(5,7)) - 1;
+  document.getElementById('t2l').textContent = months[mIdx] + ' so far';
   var v2 = document.getElementById('t2v');
-  v2.textContent = money(mv); v2.className = signCls(mv);
-  document.getElementById('t2s').textContent = mdays + (mdays===1?' trading day':' trading days');
+  v2.textContent = money(g.month.pnl); v2.className = signCls(g.month.pnl);
+  document.getElementById('t2s').textContent = g.month.days + (g.month.days === 1 ? ' trading day' : ' trading days');
 
-  /* all-time win rate across the dollar trackers */
-  var wins = 0, n = 0;
-  ['smoothers','futures'].forEach(function(api){
-    var b = SUMMARY && SUMMARY.types && SUMMARY.types[api];
-    if(b && b.stats){ wins += (b.stats.wins||0); n += (b.stats.tracked||0); }
-  });
+  var wr = g.win_rate || {};
   var v3 = document.getElementById('t3v');
-  v3.textContent = n ? Math.round(100*wins/n) + '%' : '—';
-  document.getElementById('t3s').textContent = num(wins) + ' wins · ' + num(n-wins) + ' losses';
+  if(wr.pct === null || wr.pct === undefined){
+    v3.textContent = 'No closed trades yet'; v3.className = '';
+    document.getElementById('t3s').textContent = '';
+  } else {
+    v3.textContent = pct(wr.pct); v3.className = '';
+    document.getElementById('t3s').textContent = num(wr.wins) + ' wins · ' + num(wr.tracked - wr.wins) + ' losses';
+  }
 }
 
-/* ---------------- tracker cards ---------------- */
-function renderCards(){
-  function set(id, html){ document.getElementById('res-'+id).innerHTML = html; }
-  var T = SUMMARY.types;
-  var sm = T.smoothers.stats, fu = T.futures.stats, zd = T['0dte'].stats, fl2 = T.flow_pulse.stats;
-  set('smoothers', 'All time <b class="' + signCls(sm.pnl) + '">' + money(sm.pnl) + '</b>');
-  set('futures',   'All time <b class="' + signCls(fu.pnl) + '">' + money(fu.pnl) + '</b>');
-  if(zd.tracked > 0){
-    set('0dte', 'All time <b class="' + signCls(zd.pnl) + '">' + money(zd.pnl) + '</b>');
-    document.getElementById('pill-0dte').textContent = 'Tracking';
-  } else {
-    set('0dte', '<b>' + num(zd.plans) + '</b> plans · <b>' + num(zd.alerts) + '</b> alerts · tracked P&amp;L starts with the next signal');
-  }
-  if(fl2.tracked > 0){
-    set('flow', 'All time <b class="' + signCls(fl2.pnl) + '">' + money(fl2.pnl) + '</b>');
-  } else {
-    set('flow', 'No tracks closed yet');
-  }
-  /* digest: next weekday ~4pm CT */
-  var d = new Date(); var day = d.getDay();
-  document.getElementById('digestNext').textContent = (day === 0 || day === 6) ? 'Mon ~4:00pm CT' : 'Today ~4:00pm CT';
-}
-
-/* ---------------- drill-down ---------------- */
-var DRILL = {
-  smoothers: { title:'Weeklies, ticker by ticker',
-    sub:'One card per ticker the Weeklies book has touched. Tracked P&L per name — bought at the ask, sold at the bid, fees in.',
-    pill:'Tracking', pillCls:'live', hit:false, deeper:'View weeks ›' },
-  futures: { title:'Futures, method by method',
-    sub:'The record of the futures book from when sends ran, method by method. Sends are off for good — current futures tracking (the Futures Sweep books and MYM turn-of-month) is under What we\u2019re tracking below.',
-    pill:'Tracking', pillCls:'test', hit:false, deeper:'View trades ›' },
-  zeroDte: { title:'0DTE, name by name',
-    sub:'The whole 162-name list through the setup funnel: published tracked trades first, then the legacy scanner scorecard. Tracked at 1 contract at the ask — exits at the premium stop/target or the session flatten.',
-    pill:'Tracking', pillCls:'test', hit:false, deeper:'View entries ›' },
-  flowPulse: { title:'Flow Pulse, by direction',
-    sub:'Split by which way the big money bet. Tap a direction to see the actual pulses — each opens a two-week track when a contract can be suggested.',
-    pill:'Tracking', pillCls:'test', hit:false, deeper:'View pulses ›' },
-  swings: { title:'Swings, program by program',
-    sub:'The current program: C2 weekly momentum and Connors RSI(2) short-dated calls, forward-scored on premium — plus the retired idea generator\u2019s preserved history.',
-    pill:'Tracking', pillCls:'test', hit:false, deeper:'View ideas ›' }
+/* ---------------- accordion books ---------------- */
+var DOT_SVG = {
+  smoothers:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17c4-8 8 2 12-4 2-3 4-4 6-4"/><circle cx="19" cy="9" r="1.6" fill="currentColor"/></svg>',
+  futures:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5M4 15l5-6 4 3 7-8"/><path d="M15 4h5v5"/></svg>',
+  zeroDte:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  swings:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18M6 16l4-8 4 5 4-9"/></svg>',
+  flowPulse:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" stroke-linejoin="round"/></svg>'
 };
-var drillType = null; /* mockup id of the level-2 view being shown */
-
-function tagFor(name, id){
-  if(id === 'smoothers') return name.length <= 6 ? name : name.slice(0,6);
-  var words = String(name).split(/[^A-Za-z0-9]+/).filter(Boolean);
-  var tag = words.slice(0,2).map(function(w){ return w[0]; }).join('').toUpperCase();
-  return tag || '?';
-}
 var DOT_CLASS = { smoothers:'d-smooth', futures:'d-futures', zeroDte:'d-0dte', swings:'d-swings', flowPulse:'d-flow' };
 
-function drillCard(it, id, cfg){
+var BOOK_EXPLAIN = {
+  smoothers:{ aka:'The patient one',
+    lead:'<b>Buys options with a few days to breathe and rides a steady move.</b> Not a same-day gamble — it looks for stocks already moving smoothly in one direction.',
+    rows:[['Watches','A shortlist of liquid stocks & ETFs'],['Fires when','Trend + momentum line up for a multi-day hold'],['Then','Real-time alert — 30-min entry window']] },
+  futures:{ aka:'The prop-firm practice',
+    lead:'<b>Trades tiny futures contracts (MNQ, MES, gold, crude) using intraday price patterns.</b> Everything is forced flat by 3:45pm CT — nothing held overnight.',
+    rows:[['Watches','Micros only — never full-size contracts'],['Fires when','A method\u2019s intraday setup triggers — the engine\u2019s survivor and ICT detector methods below, plus the opening-range Futures Sweep books'],['Then','Tracked and scored, with alerts — no orders sent, measurement only']] },
+  zeroDte:{ aka:'The same-day sprint',
+    lead:'<b>Options that expire today.</b> Cheap, fast, and unforgiving — drawn from the whole 162-name list, not a fixed watchlist. In and out the same session or it\u2019s worthless.',
+    rows:[['Watches','The whole 162-name list, all day'],['Fires when','A scanner setup passes the funnel\u2019s gates'],['Then','The funnel publishes a tracked trade — entries and exits both posted']] },
+  swings:{ aka:'The multi-day hold',
+    lead:'<b>Multi-day option holds, holds over one week.</b> Two forward scorers: C2 weekly momentum baskets and Connors RSI(2) short-dated calls, each measured on real option premium.',
+    rows:[['Watches','The 162-name list (C2 weekly) and uptrend dips (Connors)'],['Fires when','C2 rebalances each week; Connors fires on an RSI(2) dip in an uptrend'],['Then','Scored on premium; a Connors-wide tracking book is scored weekly alongside']] },
+  flowPulse:{ aka:'Following the big money',
+    lead:'<b>Spots when someone drops $1M+ on one directional options bet in 30 minutes.</b> If the bet is lopsided enough (score ≥90, 2× the other side), it flags it and tracks the outcome for 2 weeks.',
+    rows:[['Watches','Unusual options flow, all tickers'],['Fires when','≥$1M premium, one direction, ≤45 days out'],['Then','A two-week track opens — win or lose, it\u2019s logged']] }
+};
+
+function acc(level, id, dotCls, svg, name, aka, totalHtml, subHtml, bodyHtml, extraAttrs){
+  return '<div class="acc ' + level + '"' + (id ? ' id="' + id + '"' : '') + (extraAttrs || '') + '>'
+    + '<button type="button" class="acc-head" aria-expanded="false">'
+    + (dotCls ? '<span class="dot ' + dotCls + '">' + svg + '</span>' : '')
+    + '<span class="acc-titles"><span class="nm">' + name + '</span>'
+    + (aka ? '<span class="aka">' + aka + '</span>' : '') + '</span>'
+    + '<span class="acc-total">' + totalHtml + (subHtml ? '<span>' + subHtml + '</span>' : '') + '</span>'
+    + '<span class="chev" aria-hidden="true">›</span></button>'
+    + '<div class="acc-body">' + bodyHtml + '</div></div>';
+}
+function accPlain(level, name, aka, totalHtml, subHtml, bodyHtml, extraAttrs){
+  return acc(level, null, null, '', name, aka, totalHtml, subHtml, bodyHtml, extraAttrs);
+}
+function explainerHtml(id){
+  var ex = BOOK_EXPLAIN[id];
+  var rows = ex.rows.map(function(r){ return '<div><dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd></div>'; }).join('');
+  return '<p class="acc-lead">' + ex.lead + '</p><dl class="rows">' + rows + '</dl>';
+}
+function sumLine(items){
+  return '<div class="drill-sum">' + items.map(function(s){ return '<span>' + s + '</span>'; }).join('') + '</div>';
+}
+function tableHtml(head, rowsHtml){
+  return '<div class="board static"><table><thead><tr>' + head + '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+}
+/* ----- Weeklies ----- */
+var STATUS_LABEL = { WIN:'Target hit', LOSS:'Missed', UNRESOLVED:'Unresolved', OPEN:'Still open' };
+function weekAcc(w){
+  var total = '<b class="' + signCls(w.net) + '">' + money(w.net) + '</b>';
+  var sub = 'tracked P&L · ' + num(w.hits) + ' of ' + num(w.scored) + ' targets';
+  var items = ['<b>' + num(w.picks) + '</b> picks',
+    '<b>' + num(w.hits) + '</b> target hits · <b>' + num(w.losses) + '</b> misses'
+      + (w.scored ? ' · ' + pct(w.win_rate) : ''),
+    '<b>' + money(w.net) + '</b> tracked P&L over <b>' + num(w.measured) + '</b> measured picks'];
+  if(w.open) items.push('<b>' + num(w.open) + '</b> still open');
+  if(w.excluded) items.push('<b>' + num(w.excluded) + '</b> resolved without a usable exit quote (excluded)');
+  if(w.undelivered) items.push('<b>' + num(w.undelivered) + '</b> never alerted (excluded from stats)');
+  var body = sumLine(items);
+  if(w.tiers && w.tiers.length){
+    var trows = w.tiers.map(function(t){
+      return '<tr><td data-l="Tier"><b>' + esc(t.tier) + '</b></td>'
+        + '<td class="num" data-l="Picks">' + num(t.n) + '</td>'
+        + '<td class="num" data-l="Hits">' + num(t.wins) + '–' + num(t.losses) + '</td>'
+        + '<td class="num" data-l="Net"><b class="' + signCls(t.net) + '">' + money(t.net) + '</b></td></tr>';
+    }).join('');
+    body += '<h4 class="sub-h">By tier</h4>' + tableHtml('<th>Tier</th><th class="num">Picks</th><th class="num">Hits–misses</th><th class="num">Net</th>', trows);
+  }
+  if(w.current){
+    if(w.groups && w.groups.length){
+      var gtxt = w.groups.map(function(g){
+        return '<span><b>' + num(g.n) + '</b> ' + esc(STATUS_LABEL[g.status] || g.status)
+          + ' · <b class="' + signCls(g.net) + '">' + money(g.net) + '</b></span>';
+      }).join('');
+      body += '<h4 class="sub-h">How the week ended</h4><div class="drill-sum">' + gtxt + '</div>';
+    }
+    if(w.picks_detail && w.picks_detail.length){
+      var prows = w.picks_detail.map(function(p){
+        var st = STATUS_LABEL[p.status] || p.status || '';
+        if(p.undelivered) st += ' · alert not delivered';
+        return '<tr><td data-l="Ticker"><b>' + esc(p.ticker) + '</b></td>'
+          + '<td data-l="Dir">' + esc(p.direction || '') + '</td>'
+          + '<td data-l="Tier">' + esc(p.tier || '') + '</td>'
+          + '<td data-l="Status">' + esc(st) + '</td>'
+          + '<td class="num" data-l="Net">' + (p.pnl === null || p.pnl === undefined ? '—'
+              : '<b class="' + signCls(p.pnl) + '">' + money(p.pnl) + '</b>') + '</td></tr>';
+      }).join('');
+      body += '<h4 class="sub-h">Every pick</h4>' + tableHtml('<th>Ticker</th><th>Dir</th><th>Tier</th><th>Status</th><th class="num">Net</th>', prows);
+    }
+  }
+  return accPlain('lvl2', esc(w.label) + (w.current ? ' · this week' : ''), null, total, sub, body);
+}
+function weekliesBody(block){
+  var st = block.stats;
+  var items = ['<b>' + num(st.tracked) + '</b> picks resolved all time',
+    '<b>' + num(st.wins) + '</b> target hits · ' + pct(st.win_rate),
+    '<b>' + money(st.pnl) + '</b> tracked P&L (measured subset)'];
+  if(st.excluded) items.push('<b>' + num(st.excluded) + '</b> excluded — no usable exit quote');
+  if(st.undelivered) items.push('<b>' + num(st.undelivered) + '</b> excluded — alert never delivered (' + money(st.undelivered_pnl) + ')');
+  var html = explainerHtml('smoothers') + sumLine(items);
+  var weeks = block.weeks || [];
+  if(weeks.length){
+    html += weeks.map(weekAcc).join('');
+  } else {
+    html += '<p class="muted-note">No board weeks on record yet.</p>';
+  }
+  return html;
+}
+
+/* ----- Futures ----- */
+function futuresBody(){
+  var T = SUMMARY.tracking || {};
+  var fw = T.futures_week, fs = T.futures_sweep;
+  var html = explainerHtml('futures');
+  var legacy = SUMMARY.types.futures && SUMMARY.types.futures.stats;
+  if(legacy && legacy.tracked){
+    html += '<p class="track-note">The older sent-trades record (when sends ran, Oct–Nov 2026): <b>' + num(legacy.tracked) + '</b> trades · <b class="' + signCls(legacy.pnl) + '">' + money(legacy.pnl) + '</b> all time. Sends are off for good — everything below is tracking.</p>';
+  }
+  if(fs){
+    html += '<h4 class="sub-h">Futures Sweep books — cumulative</h4>';
+    if(!fs.available){
+      html += '<p class="track-note">Tracking armed — no forward trades yet. The opening-range sweep &amp; reclaim on 8 micro roots, tracked as-written (one trade a day) and unlimited (re-entries allowed), plus an MGC extended-window book.</p>';
+    } else {
+      var pooled = fs.pooled || {};
+      var cfgRows = [['as_written','As-written (alerts on)'], ['unlimited','Unlimited (silent)'], ['mgc_extended','MGC extended window']].map(function(pair){
+        var s = pooled[pair[0]] || {};
+        return '<tr><td data-l="Book"><b>' + pair[1] + '</b></td>'
+          + '<td class="num" data-l="Trades">' + num(s.n) + '</td>'
+          + '<td class="num" data-l="Net"><b class="' + signCls(s.net) + '">' + money(s.net) + '</b></td>'
+          + '<td class="num" data-l="PF">' + pfFmt(s.pf) + '</td></tr>';
+      }).join('');
+      var fc = fs.counts || {};
+      html += '<p class="track-line">Accruing since <b>' + esc(fs.first_session || '—') + '</b> · <b>' + num(fc.created) + '</b> episodes · <b>' + num(fc.closed) + '</b> closed.</p>'
+        + tableHtml('<th>Book</th><th class="num">Trades</th><th class="num">Net</th><th class="num">PF</th>', cfgRows)
+        + '<p class="track-note">The full per-root table is under “What we\u2019re tracking” below.</p>';
+    }
+  }
+  html += '<h4 class="sub-h">This week, session by session</h4>';
+  if(fw && fw.sessions && fw.sessions.length){
+    var sess = fw.sessions.slice().reverse().map(function(s){
+      var groups = s.groups.map(function(g){
+        var trows = g.trades.map(function(t){
+          return '<tr><td data-l="Contract"><b>' + esc(t.symbol) + '</b></td>'
+            + '<td data-l="Method">' + esc(t.strategy) + '</td>'
+            + '<td class="num" data-l="Net"><b class="' + signCls(t.net) + '">' + money(t.net) + '</b></td></tr>';
+        }).join('');
+        return accPlain('lvl3', esc(g.name), null,
+          '<b class="' + signCls(g.net) + '">' + money(g.net) + '</b>',
+          num(g.closes) + (g.closes === 1 ? ' close' : ' closes'),
+          tableHtml('<th>Contract</th><th>Method</th><th class="num">Net</th>', trows));
+      }).join('');
+      return accPlain('lvl2', esc(fmtDay(s.date)), null,
+        '<b class="' + signCls(s.net) + '">' + money(s.net) + '</b>',
+        num(s.closes) + (s.closes === 1 ? ' close' : ' closes'), groups);
+    }).join('');
+    html += sess;
+  } else {
+    html += '<p class="muted-note">No futures closes logged yet this week.</p>';
+  }
+  return html;
+}
+
+/* ----- generic books (0DTE / Swings / Flow Pulse) ----- */
+var GENERIC_SUB = {
+  zeroDte:'The whole 162-name list through the setup funnel: published tracked trades first, then the legacy scanner scorecard. Tracked at 1 contract at the ask — exits at the premium stop/target or the session flatten.',
+  swings:'The current program: C2 weekly momentum and Connors RSI(2) short-dated calls, forward-scored on premium — plus the retired idea generator\u2019s preserved history.',
+  flowPulse:'Split by which way the big money bet. Open a direction to see the actual pulses — each opens a two-week track when a contract can be suggested.'
+};
+function drillHeadline(it){
   var st = it.stats || {};
   var n = st.tracked || 0, w = st.wins || 0;
-  var res;
-  if(cfg.hit){
-    var r = st.resolved || 0;
-    if(r > 0){
-      res = '<span><b>' + num(w) + ' of ' + num(r) + ' targets · ' + pct(st.win_rate) + '</b>' + expR(st.expectancy_r) + '</span>';
-    } else if(n > 0){
-      res = '<span><b>' + num(n) + '</b> logged · none resolved yet</span>';
-    } else {
-      res = '<span>No setups yet</span>';
-    }
-    res += '<span class="pill ' + cfg.pillCls + '">' + cfg.pill + '</span>';
-  } else if(n > 0){
-    var rate = pct(st.win_rate);
-    res = '<span><b class="' + signCls(st.pnl) + '">' + money(st.pnl) + '</b> · ' + num(n) + ' trades · ' + rate + ' wins'
-      + (st.data_gaps ? ' · ' + num(st.data_gaps) + ' excluded (no data)' : '')
-      + (st.undelivered ? ' · ' + num(st.undelivered) + ' excluded (not alerted)' : '') + '</span>'
-      + '<span class="pill ' + cfg.pillCls + '">' + cfg.pill + '</span>';
-  } else if((st.pulses || 0) > 0){
-    res = '<span><b>' + num(st.pulses) + '</b> pulses · no tracks closed yet</span>'
-      + '<span class="pill ' + cfg.pillCls + '">' + cfg.pill + '</span>';
-  } else {
-    res = '<span>No trades yet</span><span class="pill">Watching</span>';
+  if(n > 0){
+    return { total:'<b class="' + signCls(st.pnl) + '">' + money(st.pnl) + '</b>',
+      sub: num(n) + ' trades · ' + pct(st.win_rate) + ' wins'
+        + (st.data_gaps ? ' · ' + num(st.data_gaps) + ' excluded (no data)' : '')
+        + (st.undelivered ? ' · ' + num(st.undelivered) + ' excluded (not alerted)' : '') };
   }
-  var deep = ((st.tracked || 0) + (st.pulses || 0) > 0) && cfg.deeper
-    ? '<span class="cta">' + esc(cfg.deeper) + '</span>' : '';
-  return '<article class="card' + (deep ? ' deeper' : '') + '"'
-    + (deep ? ' data-detail="' + esc(it.name) + '" tabindex="0" role="button" aria-label="Show ' + esc(cfg.deeper.replace(' ›','')) + ' for ' + esc(it.name) + '"' : '')
-    + '>'
-    + '<div class="card-top"><span class="dot tag ' + (DOT_CLASS[id] || 'd-flash') + '">' + esc(tagFor(it.name, id)) + '</span>'
-    + '<div><h3>' + esc(it.name) + '</h3></div></div>'
-    + '<p>' + esc(it.watches || '') + '</p>'
-    + deep
-    + '<div class="result">' + res + '</div></article>';
+  if((st.pulses || 0) > 0){
+    return { total:'<b>' + num(st.pulses) + '</b>', sub:'pulses · no tracks closed yet' };
+  }
+  return { total:'<b>No trades yet</b>', sub:'watching' };
 }
-
-function selectDrill(id, scroll, showList){
-  var cfg = DRILL[id];
-  if(!cfg || !SUMMARY) return;
-  // For Weeklies, default to this week's picks view unless showList is true
-  // (e.g., when coming back via the back button)
-  if(id === 'smoothers' && !showList){
-    openDetail(id, 'current-week');
-    return;
-  }
-  drillType = id;
-  var back = document.getElementById('drillBack');
-  back.hidden = true;
-  document.getElementById('drillHintText').textContent = 'Same cards, one level deeper';
+function genericBody(id){
   var api = TYPES.filter(function(x){ return x.id === id; })[0].api;
   var block = SUMMARY.types[api];
-  document.getElementById('drill-h').textContent = cfg.title;
-  document.getElementById('drillSub').textContent = cfg.sub;
   var st = block.stats, n = st.tracked || 0, w = st.wins || 0;
-  var sum;
-  if(cfg.hit){
-    var r = st.resolved || 0;
-    sum = ['<b>' + num(n) + '</b> setups logged',
-           '<b>' + num(w) + '</b> clean targets' + (r ? ' · ' + pct(st.win_rate) : '') + expR(st.expectancy_r),
-           'No dollars attached — evidence only'];
-  } else {
-    sum = ['<b>' + num(n) + '</b> trades',
-           '<b>' + num(w) + '</b> wins · ' + pct(st.win_rate),
-           '<b>' + money(st.pnl) + '</b> net'];
-    if(st.open) sum.push('<b>' + num(st.open) + '</b> still open');
-    if(st.data_gaps) sum.push('<b>' + num(st.data_gaps) + '</b> excluded — no data recorded (' + money(st.data_gap_pnl) + ')');
-    if(st.undelivered) sum.push('<b>' + num(st.undelivered) + '</b> excluded — alert not delivered (' + money(st.undelivered_pnl) + ')');
-    if(id === 'zeroDte'){
-      var pb = st.publications || {};
-      sum.push('<b>' + num(pb.published) + '</b> published · <b>' + num(pb.closed) + '</b> closed · <b>' + num(pb.open) + '</b> open (funnel, 30d)');
-      sum.push('<b>' + num(st.plans) + '</b> plans · <b>' + num(st.alerts) + '</b> alerts');
-    }
-    if(id === 'flowPulse') sum.push('<b>' + num(st.pulses) + '</b> pulses');
+  var items = ['<b>' + num(n) + '</b> trades',
+    '<b>' + num(w) + '</b> wins · ' + pct(st.win_rate),
+    '<b>' + money(st.pnl) + '</b> net'];
+  if(st.open) items.push('<b>' + num(st.open) + '</b> still open');
+  if(st.data_gaps) items.push('<b>' + num(st.data_gaps) + '</b> excluded — no data recorded (' + money(st.data_gap_pnl) + ')');
+  if(st.undelivered) items.push('<b>' + num(st.undelivered) + '</b> excluded — alert not delivered (' + money(st.undelivered_pnl) + ')');
+  if(id === 'zeroDte'){
+    var pb = st.publications || {};
+    items.push('<b>' + num(pb.published) + '</b> published · <b>' + num(pb.closed) + '</b> closed · <b>' + num(pb.open) + '</b> open (funnel, 30d)');
+    items.push('<b>' + num(st.plans) + '</b> plans · <b>' + num(st.alerts) + '</b> alerts');
   }
-  document.getElementById('drillSum').innerHTML = sum.map(function(s){ return '<span>' + s + '</span>'; }).join('');
-  var items = (block.drill || []).slice().sort(function(a,b){ return (b.stats.pnl||0) - (a.stats.pnl||0); });
-  document.getElementById('drillGrid').innerHTML = items.map(function(it){ return drillCard(it, id, cfg); }).join('')
-    || '<p class="muted-note">Nothing logged yet.</p>';
-  var cards = document.querySelectorAll('.card.pick');
-  for(var i=0;i<cards.length;i++){
-    var on = cards[i].getAttribute('data-drill') === id;
-    cards[i].classList.toggle('selected', on);
-    cards[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+  if(id === 'flowPulse') items.push('<b>' + num(st.pulses) + '</b> pulses');
+  var html = explainerHtml(id) + '<p class="track-note">' + esc(GENERIC_SUB[id]) + '</p>' + sumLine(items);
+  var drill = (block.drill || []).slice().sort(function(a,b){ return (b.stats.pnl||0) - (a.stats.pnl||0); });
+  if(!drill.length){
+    html += '<p class="muted-note">Nothing logged yet.</p>';
+    return html;
   }
-  wireDeeper(id);
-  if(scroll){
-    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.getElementById('drillSection').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block:'start' });
+  html += drill.map(function(it){
+    var h = drillHeadline(it);
+    var canDeep = ((it.stats.tracked || 0) + (it.stats.pulses || 0) > 0);
+    var attrs = canDeep ? ' data-detail="1" data-type="' + esc(api) + '" data-name="' + esc(it.name) + '"' : '';
+    var body = '<p>' + esc(it.watches || '') + '</p>'
+      + (canDeep ? '<div class="detail-host"><p class="muted-note">Loading…</p></div>' : '');
+    return accPlain('lvl2', esc(it.name), null, h.total, h.sub, body, attrs);
+  }).join('');
+  return html;
+}
+
+async function loadDetailInto(accEl){
+  var host = accEl.querySelector('.detail-host');
+  if(!host) return;
+  var api = accEl.getAttribute('data-type'), name = accEl.getAttribute('data-name');
+  try{
+    var res = await fetch('/api/simple/detail?type=' + encodeURIComponent(api) + '&name=' + encodeURIComponent(name));
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    var d = await res.json();
+    var items = d.items || [];
+    if(!items.length){ host.innerHTML = '<p class="muted-note">Nothing logged here yet.</p>'; return; }
+    host.innerHTML = items.map(function(it){
+      var rows = (it.rows || []).map(function(r){
+        return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
+      }).join('');
+      return '<div class="ditem"><div class="ditem-main"><b>' + esc(it.title) + '</b>'
+        + (it.sub ? '<span>' + esc(it.sub) + '</span>' : '') + '</div>'
+        + (rows ? '<dl class="rows">' + rows + '</dl>' : '')
+        + '<span class="ditem-res ' + (it.result_cls || '') + '">' + esc(it.result || '') + '</span></div>';
+    }).join('');
+  }catch(err){
+    host.innerHTML = '<p class="muted-note">Couldn\u2019t load the detail — close and reopen to retry.</p>';
+    accEl.removeAttribute('data-loaded');
   }
 }
 
-function wireDeeper(id){
-  document.querySelectorAll('#drillGrid .card.deeper').forEach(function(c){
-    var open = function(){ openDetail(id, c.getAttribute('data-detail')); };
-    c.addEventListener('click', open);
-    c.addEventListener('keydown', function(e){
-      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open(); }
-    });
+/* ----- book assembly ----- */
+function bookHeadline(id){
+  var T = SUMMARY.types;
+  if(id === 'smoothers'){
+    var weeks = T.smoothers.weeks || [];
+    if(weeks.length){
+      return { total:'<b class="' + signCls(weeks[0].net) + '">' + money(weeks[0].net) + '</b>',
+        sub: esc(weeks[0].label) + ' · tracked P&L' };
+    }
+    var sm = T.smoothers.stats;
+    return { total:'<b class="' + signCls(sm.pnl) + '">' + money(sm.pnl) + '</b>', sub:'all time' };
+  }
+  if(id === 'futures'){
+    var fw = (SUMMARY.tracking || {}).futures_week;
+    if(fw){
+      return { total:'<b class="' + signCls(fw.net) + '">' + money(fw.net) + '</b>',
+        sub:'this week · ' + num(fw.closes) + ' closes' };
+    }
+    var fu = T.futures.stats;
+    return { total:'<b class="' + signCls(fu.pnl) + '">' + money(fu.pnl) + '</b>', sub:'all time' };
+  }
+  if(id === 'zeroDte'){
+    var zd = T['0dte'].stats;
+    if(zd.tracked > 0) return { total:'<b class="' + signCls(zd.pnl) + '">' + money(zd.pnl) + '</b>', sub:'all time' };
+    return { total:'<b>' + num(zd.plans) + '</b>', sub:'plans · ' + num(zd.alerts) + ' alerts' };
+  }
+  if(id === 'swings'){
+    var sw = T.swings.stats;
+    if((sw.tracked || 0) > 0) return { total:'<b class="' + signCls(sw.pnl) + '">' + money(sw.pnl) + '</b>', sub:'all time' };
+    return { total:'<b>No trades yet</b>', sub:'watching' };
+  }
+  var fl = T.flow_pulse.stats;
+  if(fl.tracked > 0) return { total:'<b class="' + signCls(fl.pnl) + '">' + money(fl.pnl) + '</b>', sub:'all time' };
+  return { total:'<b>No tracks closed yet</b>', sub:num(fl.pulses) + ' pulses' };
+}
+
+function renderBooks(){
+  var order = ['smoothers','futures','zeroDte','swings','flowPulse'];
+  var bodies = {
+    smoothers: weekliesBody(SUMMARY.types.smoothers),
+    futures: futuresBody(),
+    zeroDte: genericBody('zeroDte'),
+    swings: genericBody('swings'),
+    flowPulse: genericBody('flowPulse')
+  };
+  var html = order.map(function(id){
+    var h = bookHeadline(id);
+    var ex = BOOK_EXPLAIN[id];
+    return acc('lvl1', 'book-' + id, DOT_CLASS[id], DOT_SVG[id],
+      esc(TYPE_LABEL[id] === 'Futures' ? 'Futures (Micros)' : TYPE_LABEL[id]),
+      esc(ex.aka), h.total, h.sub, bodies[id]);
+  }).join('');
+  var host = document.getElementById('books');
+  host.innerHTML = html;
+  host.addEventListener('click', function(e){
+    var head = e.target.closest('.acc-head');
+    if(!head || !host.contains(head)) return;
+    var accEl = head.parentElement;
+    var open = accEl.classList.toggle('open');
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if(open && accEl.hasAttribute('data-detail') && !accEl.hasAttribute('data-loaded')){
+      accEl.setAttribute('data-loaded', '1');
+      loadDetailInto(accEl);
+    }
   });
 }
 
-function detailCard(it, dotCls){
-  var rows = (it.rows || []).map(function(r){
-    return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
-  }).join('');
-  return '<article class="card">'
-    + '<div class="card-top"><span class="dot tag ' + dotCls + '">' + esc(it.tag || '?') + '</span>'
-    + '<div><h3>' + esc(it.title) + '</h3></div></div>'
-    + (it.sub ? '<p>' + esc(it.sub) + '</p>' : '')
-    + (rows ? '<dl class="rows">' + rows + '</dl>' : '')
-    + '<div class="result"><span class="' + (it.result_cls || '') + '">' + esc(it.result || '') + '</span></div></article>';
-}
-
-async function openDetail(id, itemName){
-  var cfg = DRILL[id];
-  var api = TYPES.filter(function(x){ return x.id === id; })[0].api;
-  document.getElementById('drill-h').textContent = itemName;
-  document.getElementById('drillSub').textContent = 'Loading…';
-  document.getElementById('drillGrid').innerHTML = '';
-  document.getElementById('drillSum').innerHTML = '';
-  try{
-    var res = await fetch('/api/simple/detail?type=' + encodeURIComponent(api) + '&name=' + encodeURIComponent(itemName));
-    if(!res.ok) throw new Error('HTTP ' + res.status);
-    var d = await res.json();
-    document.getElementById('drill-h').textContent = d.title || itemName;
-    document.getElementById('drillSub').textContent = d.sub || '';
-    var items = d.items || [];
-    document.getElementById('drillSum').innerHTML =
-      '<span><b>' + items.length + '</b> ' + (items.length === 1 ? 'entry' : 'entries') + '</span>';
-    var dotCls = DOT_CLASS[id] || 'd-flash';
-    document.getElementById('drillGrid').innerHTML = items.length
-      ? items.map(function(it){ return detailCard(it, dotCls); }).join('')
-      : '<p class="muted-note">Nothing logged here yet.</p>';
-    var back = document.getElementById('drillBack');
-    back.hidden = false;
-    back.textContent = '← ' + cfg.title;
-    back.onclick = function(){ selectDrill(id, true, true); };
-    document.getElementById('drillHintText').textContent = '';
-  }catch(err){
-    document.getElementById('drillSub').textContent = 'Couldn\u2019t load the detail — try again.';
+function openBook(id){
+  var el = document.getElementById('book-' + id);
+  if(!el) return;
+  if(!el.classList.contains('open')){
+    el.classList.add('open');
+    el.querySelector('.acc-head').setAttribute('aria-expanded', 'true');
   }
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  document.getElementById('drillSection').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block:'start' });
+  el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block:'start' });
 }
 
 /* ---------------- scoreboard ---------------- */
@@ -318,25 +420,11 @@ function renderBoard(){
   BOARD.forEach(function(r){
     var st = SUMMARY.types[r.api].stats;
     var n = st.tracked || 0, w = st.wins || 0;
-    var rate, rateNum;
-    if(r.hit){
-      var res = st.resolved || 0;
-      rateNum = res ? w/res : 0;
-      rate = res ? Math.round(100*w/res) + '%' : '—';
-    } else {
-      rateNum = n ? w/n : 0;
-      rate = n ? Math.round(100*w/n) + '%' : '—';
-    }
-    var result;
-    if(r.hit){
-      var rr = st.resolved || 0;
-      result = rr > 0 ? '<b>' + num(w) + '/' + num(rr) + ' targets · ' + Math.round(100*w/rr) + '%</b>' + expR(st.expectancy_r)
-                      : '<b>' + num(n) + '</b> logged';
-    } else {
-      result = '<b class="' + signCls(st.pnl) + '">' + money(st.pnl) + '</b>';
-    }
+    var rateNum = n ? w/n : 0;
+    var rate = n ? Math.round(100*w/n) + '%' : '—';
+    var result = '<b class="' + signCls(st.pnl) + '">' + money(st.pnl) + '</b>';
     var barPct = Math.round(rateNum*100);
-    html += '<tr data-drill="' + r.id + '" title="Drill into ' + TYPE_LABEL[r.id] + '">'
+    html += '<tr data-drill="' + r.id + '" title="Open ' + TYPE_LABEL[r.id] + ' above">'
       + '<td><span class="tname"><i class="t-' + r.id + '"></i>' + TYPE_LABEL[r.id] + '</span></td>'
       + '<td class="num" data-l="Trades">' + num(n) + '</td>'
       + '<td class="num" data-l="Win rate">' + rate + '</td>'
@@ -350,6 +438,9 @@ function renderBoard(){
   body.innerHTML = html;
   /* bar widths via CSSOM (CSP: no inline styles) */
   body.querySelectorAll('.bar i').forEach(function(el){ el.style.width = el.getAttribute('data-w') + '%'; });
+  body.querySelectorAll('tr[data-drill]').forEach(function(r){
+    r.addEventListener('click', function(){ openBook(r.getAttribute('data-drill')); });
+  });
 }
 
 /* ---------------- what we're tracking ---------------- */
@@ -755,8 +846,13 @@ function renderDetail(){
   el.innerHTML = html;
 }
 
+
 /* ---------------- boot ---------------- */
 function monthStr(){ return calYear + '-' + String(calMonth).padStart(2,'0'); }
+function monthDays(){
+  var prefix = monthStr() + '-';
+  return Object.keys(calDays).filter(function(k){ return k.indexOf(prefix) === 0; });
+}
 
 async function loadMonth(){
   var res = await fetch('/api/simple/calendar?month=' + monthStr());
@@ -779,7 +875,6 @@ async function loadMonth(){
   } else {
     selectedDay = Object.keys(calDays).sort().pop() || null;
   }
-  renderToday();
   renderCalendar();
 }
 
@@ -791,11 +886,11 @@ async function init(){
     var now = new Date();
     calYear = now.getFullYear(); calMonth = now.getMonth()+1;
     selectedDay = null;
-    renderCards();
+    renderToday();
+    renderBooks();
     renderBoard();
     renderTracking();
     renderFilters();
-    selectDrill('futures', false);
     await loadMonth();
 
     document.getElementById('filters').addEventListener('click', function(e){
@@ -810,15 +905,6 @@ async function init(){
       selectedDay = b.getAttribute('data-day');
       renderCalendar();
     });
-    document.querySelectorAll('.card.pick').forEach(function(c){
-      c.addEventListener('click', function(){ selectDrill(c.getAttribute('data-drill'), true); });
-      c.addEventListener('keydown', function(e){
-        if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); selectDrill(c.getAttribute('data-drill'), true); }
-      });
-    });
-    document.querySelectorAll('#boardBody tr[data-drill]').forEach(function(r){
-      r.addEventListener('click', function(){ selectDrill(r.getAttribute('data-drill'), true); });
-    });
     document.getElementById('calPrev').addEventListener('click', function(){
       calMonth--; if(calMonth < 1){ calMonth = 12; calYear--; }
       loadMonth();
@@ -830,7 +916,9 @@ async function init(){
       loadMonth();
     });
   }catch(err){
-    document.getElementById('t0s').textContent = 'Couldn\u2019t load results — refresh to retry.';
+    document.getElementById('books').innerHTML = '<p class="muted-note">Couldn\u2019t load results — refresh to retry.</p>';
+    var strip = document.getElementById('todayStrip');
+    if(strip) strip.style.display = 'none';
   }
 }
 

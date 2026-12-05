@@ -270,6 +270,126 @@ def _smoothers(db, c, now):
         stats, drill), by_day)
 
 
+_TIER_ORDER = {"A+": 0, "A": 1, "B": 2, "WATCH": 3}
+
+
+def _weeklies_weeks(db, c):
+    """Per-week Weeklies history for the public page's Weeklies section:
+    one entry per board week, newest first, on the same basis as the
+    _smoothers headline (delivered picks only when delivery evidence
+    exists; WIN/LOSS outcome counts; tracked P&L over the measured
+    subset). Tier breakdown per week comes from each pick's recorded
+    quality tier. The current (latest) week also carries its status
+    groups and every pick. Weeks with no delivered picks are omitted —
+    a week is only listed when the board's own records say it ran."""
+    rows = list(c.execute(select(
+        smoothers_weekly.c.id, smoothers_weekly.c.week,
+        smoothers_weekly.c.ticker, smoothers_weekly.c.status,
+        smoothers_weekly.c.payload)).mappings())
+    evidence = _smoothers_delivery(db, c)
+    weeks = {}
+    for r in rows:
+        p = r.get("payload") or {}
+        if not isinstance(p, dict):
+            continue
+        week = r.get("week") or p.get("week")
+        if not week:
+            continue
+        w = weeks.setdefault(week, {
+            "week": week, "picks": 0, "open": 0, "wins": 0, "losses": 0,
+            "unresolved": 0, "excluded": 0, "undelivered": 0,
+            "pnls": [], "tiers": {}, "pick_rows": []})
+        ticker = r.get("ticker") or "?"
+        status = r.get("status") or p.get("status")
+        pnl = option_result(p).get("net_pnl")
+        tier = p.get("quality_tier") or p.get("tier") or "Untiered"
+        delivered = True
+        if evidence is not None:
+            delivered = _smoother_alert_delivered(
+                evidence, r.get("id") or p.get("id"), week, ticker, p)
+        if not delivered:
+            w["undelivered"] += 1
+            w["pick_rows"].append({
+                "ticker": ticker,
+                "direction": (p.get("direction") or "").upper(),
+                "status": status, "pnl": pnl, "tier": tier,
+                "undelivered": True})
+            continue
+        w["picks"] += 1
+        t = w["tiers"].setdefault(tier, {"tier": tier, "n": 0, "wins": 0,
+                                         "losses": 0, "pnls": []})
+        t["n"] += 1
+        if status == "WIN":
+            w["wins"] += 1
+            t["wins"] += 1
+        elif status == "LOSS":
+            w["losses"] += 1
+            t["losses"] += 1
+        elif status == "UNRESOLVED":
+            w["unresolved"] += 1
+        else:
+            w["open"] += 1
+        if status in ("WIN", "LOSS", "UNRESOLVED"):
+            if pnl is None:
+                w["excluded"] += 1
+            else:
+                w["pnls"].append(pnl)
+                t["pnls"].append(pnl)
+        w["pick_rows"].append({
+            "ticker": ticker,
+            "direction": (p.get("direction") or "").upper(),
+            "status": status, "pnl": pnl, "tier": tier,
+            "undelivered": False})
+    out = []
+    ordered = sorted(weeks, reverse=True)
+    for i, wk in enumerate(ordered[:26]):
+        w = weeks[wk]
+        if not w["picks"] and not w["pick_rows"]:
+            continue
+        scored = w["wins"] + w["losses"]
+        try:
+            label = "Week of " + datetime.fromisoformat(wk).strftime("%b %-d")
+        except (ValueError, TypeError):
+            label = "Week of " + wk
+        tiers = []
+        for t in sorted(w["tiers"].values(),
+                        key=lambda x: (_TIER_ORDER.get(x["tier"], 9),
+                                       x["tier"])):
+            tiers.append({"tier": t["tier"], "n": t["n"],
+                          "wins": t["wins"], "losses": t["losses"],
+                          "net": round(sum(t["pnls"]), 2),
+                          "measured": len(t["pnls"])})
+        entry = {
+            "week": wk, "label": label, "current": i == 0,
+            "picks": w["picks"], "open": w["open"], "scored": scored,
+            "hits": w["wins"], "losses": w["losses"],
+            "unresolved": w["unresolved"], "excluded": w["excluded"],
+            "undelivered": w["undelivered"],
+            "win_rate": round(100.0 * w["wins"] / scored, 1) if scored else None,
+            "net": round(sum(w["pnls"]), 2), "measured": len(w["pnls"]),
+            "tiers": tiers,
+        }
+        if i == 0:
+            groups = {}
+            for pr in w["pick_rows"]:
+                g = groups.setdefault(pr["status"] or "OPEN",
+                                      {"status": pr["status"] or "OPEN",
+                                       "n": 0, "pnls": []})
+                g["n"] += 1
+                if pr["pnl"] is not None:
+                    g["pnls"].append(pr["pnl"])
+            entry["groups"] = [
+                {"status": g["status"], "n": g["n"],
+                 "net": round(sum(g["pnls"]), 2)}
+                for g in groups.values()]
+            entry["picks_detail"] = sorted(
+                w["pick_rows"],
+                key=lambda pr: (pr["pnl"] is None,
+                                -(pr["pnl"] or 0), pr["ticker"]))
+        out.append(entry)
+    return out
+
+
 # ---------------------------------------------------------------- futures
 
 
@@ -1962,12 +2082,92 @@ def _tracking_iceberg(db, c, now):
     }
 
 
+def _futures_week(db, c, now):
+    """Current-week futures paper record from the engine's own close
+    events (kind=alert, source=engine, payload.status=closed) — the
+    same records the day digest splits by strategy. Grouped session
+    (America/Chicago close date) -> method group -> trade. Method
+    groups follow the digest's split rule: survivor_* strategies are
+    the Survivors, ict-* are the ICT detectors, and any other strategy
+    stands under its own name. Futures contracts only (.c.0 / .v.0
+    symbols)."""
+    from datetime import date, timedelta
+    from .store import events
+    today = _day(now)
+    if not today:
+        return None
+    tdate = date.fromisoformat(today)
+    monday = tdate - timedelta(days=tdate.weekday())
+    from datetime import datetime as _dt
+    start = _dt(monday.year, monday.month, monday.day,
+                tzinfo=CT).timestamp()
+    end = start + 7 * 86400
+    rows = [dict(r) for r in c.execute(
+        select(events).where(
+            events.c.kind == "alert",
+            events.c.source == "engine",
+            events.c.ts >= start,
+            events.c.ts < end,
+        ).order_by(events.c.ts)).mappings()]
+    sessions = {}
+    total = 0.0
+    closes = 0
+    for r in rows:
+        p = r.get("payload") or {}
+        if not isinstance(p, dict) or p.get("status") != "closed":
+            continue
+        strat = p.get("strategy")
+        sym = p.get("symbol") or ""
+        pnl = _num(p.get("pnl"))
+        if not strat or pnl is None:
+            continue
+        if ".c.0" not in sym and ".v.0" not in sym:
+            continue
+        day = _day(r.get("ts"))
+        if not day:
+            continue
+        if strat.startswith("survivor_"):
+            gname = "Survivors"
+        elif strat.startswith("ict-"):
+            gname = "ICT detectors"
+        else:
+            gname = strat
+        sess = sessions.setdefault(day, {"date": day, "net": 0.0,
+                                         "closes": 0, "groups": {}})
+        grp = sess["groups"].setdefault(
+            gname, {"name": gname, "net": 0.0, "closes": 0, "trades": []})
+        sess["net"] += pnl
+        sess["closes"] += 1
+        grp["net"] += pnl
+        grp["closes"] += 1
+        grp["trades"].append({"symbol": sym, "strategy": strat,
+                              "net": round(pnl, 2)})
+        total += pnl
+        closes += 1
+    sess_list = []
+    for day in sorted(sessions):
+        s = sessions[day]
+        s["net"] = round(s["net"], 2)
+        groups = list(s["groups"].values())
+        for g in groups:
+            g["net"] = round(g["net"], 2)
+            g["trades"].sort(key=lambda t: t["net"])
+        groups.sort(key=lambda g: (g["name"] != "Survivors",
+                                   g["name"] != "ICT detectors",
+                                   g["name"]))
+        s["groups"] = groups
+        sess_list.append(s)
+    return {"week": monday.isoformat(), "net": round(total, 2),
+            "closes": closes, "sessions": sess_list}
+
+
 def tracking(db, c, now):
     """The proving grounds behind the scoreboards (Josh, 2026-10-25).
     Each section fails independently to None so one bad store never
     blanks the page."""
     out = {}
     for key, fn in (("futures_sweep", _tracking_futures_sweep),
+                    ("futures_week", _futures_week),
                     ("mym_tom", _tracking_mym_tom),
                     ("stock_sweeps", _tracking_stock_sweeps),
                     ("scanner", _tracking_scanner),
@@ -1979,15 +2179,70 @@ def tracking(db, c, now):
     return out
 
 
+def _glance(by_days, blocks, now):
+    """The public page's top strip (today / this week / this month /
+    all-time win rate), computed from the same per-day aggregates the
+    P&L calendar merges — so the strip never waits on a second fetch
+    and never renders a placeholder dash."""
+    from datetime import date, timedelta
+    today = _day(now)
+    if not today:
+        return None
+    tdate = date.fromisoformat(today)
+    monday = (tdate - timedelta(days=tdate.weekday())).isoformat()
+    month_start = today[:8] + "01"
+    keys = ("smoothers", "futures", "flow_pulse", "0dte", "swings")
+
+    def _range(d0, d1):
+        total, days = 0.0, set()
+        for k in keys:
+            for d, v in (by_days.get(k) or {}).items():
+                if d0 <= d <= d1:
+                    total += v.get("pnl", 0.0)
+                    if v.get("count"):
+                        days.add(d)
+        return round(total, 2), len(days)
+
+    tp, _ = _range(today, today)
+    wp, wdays = _range(monday, today)
+    mp, mdays = _range(month_start, today)
+    zd_today = (by_days.get("0dte") or {}).get(today) or {}
+    wins = tracked = 0
+    for k in ("smoothers", "futures"):
+        st = (blocks.get(k) or {}).get("stats") or {}
+        wins += st.get("wins") or 0
+        tracked += st.get("tracked") or 0
+    return {
+        "today": {"date": today, "pnl": tp,
+                  "setups": zd_today.get("count", 0)},
+        "week": {"pnl": wp, "days": wdays},
+        "month": {"pnl": mp, "days": mdays},
+        "win_rate": {"wins": wins, "tracked": tracked,
+                     "pct": round(100.0 * wins / tracked, 1)
+                            if tracked else None},
+    }
+
+
 def summary(db, c, now):
     blocks = {}
+    by_days = {}
     for fn in (_smoothers, _futures, _flow_pulse, _tape, _0dte, _swings):
         try:
-            block, _ = fn(db, c, now)
+            block, by_day = fn(db, c, now)
         except Exception:
             continue
         blocks[block["key"]] = block
+        by_days[block["key"]] = by_day
+    if "smoothers" in blocks:
+        try:
+            blocks["smoothers"]["weeks"] = _weeklies_weeks(db, c)
+        except Exception:
+            blocks["smoothers"]["weeks"] = []
     out = {"asof": now, "types": blocks}
+    try:
+        out["glance"] = _glance(by_days, blocks, now)
+    except Exception:
+        out["glance"] = None
     try:
         out["tracking"] = tracking(db, c, now)
     except Exception:

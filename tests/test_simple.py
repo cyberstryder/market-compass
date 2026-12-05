@@ -115,7 +115,7 @@ def test_public_landing_and_detailed_dashboard_routing(tmp_path):
         r = client.get("/")
         assert r.status_code == 200
         assert "Market Compass — Trading, in plain English" in r.text
-        assert "What each tracker actually does" in r.text
+        assert "The books, one by one" in r.text
         assert client.get("/simple").status_code == 200
         # Simple APIs are public
         assert client.get("/api/simple").status_code == 200
@@ -541,3 +541,96 @@ def test_smoother_headline_counts_status_and_tallies_unmeasurable(db):
         d = simple.detail(db, c, now, 'smoothers', 'DEMO')
     assert len(d['items']) == 1
     assert d['items'][0]['result'] == '+$50'
+
+
+def _tiered_payload(net_pnl, resolved_at, tier):
+    p = _smoothers_payload(net_pnl, resolved_at)
+    p['quality_tier'] = tier
+    p['direction'] = 'long'
+    return p
+
+
+def test_weeklies_weeks_history(db):
+    # The public page's Weeklies section lists one entry per board
+    # week (newest first) on the headline basis, with the tier
+    # breakdown the Friday tier series uses; only the current week
+    # carries its status groups and every pick.
+    now = NOW
+    with db.tx() as c:
+        c.execute(db.insert(smoothers_weekly).values(
+            id='w1', week='2026-09-28', ticker='DEMO', status='LOSS',
+            payload=_tiered_payload(-20.0, now - 7 * 86400, 'B')))
+        c.execute(db.insert(smoothers_weekly).values(
+            id='w2', week='2026-10-05', ticker='DEMO', status='WIN',
+            payload=_tiered_payload(50.0, now, 'A+')))
+        c.execute(db.insert(smoothers_weekly).values(
+            id='w3', week='2026-10-05', ticker='OTHR', status='LOSS',
+            payload=_tiered_payload(-20.0, now, 'A')))
+        out = simple.summary(db, c, now)
+    weeks = out['types']['smoothers']['weeks']
+    assert [w['week'] for w in weeks] == ['2026-10-05', '2026-09-28']
+    cur, past = weeks
+    assert cur['current'] is True and past['current'] is False
+    assert cur['picks'] == 2 and cur['scored'] == 2 and cur['hits'] == 1
+    assert cur['net'] == round(49.68 - 20.32, 2)
+    assert {t['tier'] for t in cur['tiers']} == {'A+', 'A'}
+    aplus = [t for t in cur['tiers'] if t['tier'] == 'A+'][0]
+    assert aplus['n'] == 1 and aplus['wins'] == 1 and aplus['net'] == 49.68
+    assert {g['status'] for g in cur['groups']} == {'WIN', 'LOSS'}
+    assert {p['ticker'] for p in cur['picks_detail']} == {'DEMO', 'OTHR'}
+    assert past['hits'] == 0 and past['losses'] == 1
+    assert past['tiers'][0]['tier'] == 'B'
+    assert 'picks_detail' not in past and 'groups' not in past
+
+
+def test_futures_week_aggregation(db):
+    # Current-week futures record from the engine's own close events:
+    # grouped session -> method group -> trade, futures symbols only.
+    now = NOW
+    with db.tx() as c:
+        db.append(c, 'alert', 'engine', 'MNQ.c.0', now,
+                  {'status': 'closed', 'strategy': 'survivor_s2_asia',
+                   'symbol': 'MNQ.c.0', 'pnl': 10.0}, key='fw1')
+        db.append(c, 'alert', 'engine', 'MES.c.0', now,
+                  {'status': 'closed', 'strategy': 'ict-aoi-fade',
+                   'symbol': 'MES.c.0', 'pnl': -4.0}, key='fw2')
+        db.append(c, 'alert', 'engine', 'AAPL', now,
+                  {'status': 'closed', 'strategy': 'survivor_s2_asia',
+                   'symbol': 'AAPL', 'pnl': 999.0}, key='fw3')
+        db.append(c, 'alert', 'engine', 'MNQ.c.0', now,
+                  {'status': 'open', 'strategy': 'survivor_s2_asia',
+                   'symbol': 'MNQ.c.0', 'pnl': 999.0}, key='fw4')
+        db.append(c, 'alert', 'scanner', 'MNQ.c.0', now,
+                  {'status': 'closed', 'strategy': 'survivor_s2_asia',
+                   'symbol': 'MNQ.c.0', 'pnl': 999.0}, key='fw5')
+        out = simple.summary(db, c, now)
+    fw = out['tracking']['futures_week']
+    assert fw is not None
+    assert fw['closes'] == 2 and fw['net'] == 6.0
+    assert len(fw['sessions']) == 1
+    sess = fw['sessions'][0]
+    assert sess['date'] == datetime.fromtimestamp(now, CT).date().isoformat()
+    assert [g['name'] for g in sess['groups']] == ['Survivors',
+                                                   'ICT detectors']
+    surv = sess['groups'][0]
+    assert surv['closes'] == 1 and surv['net'] == 10.0
+    assert surv['trades'][0]['symbol'] == 'MNQ.c.0'
+
+
+def test_glance_from_same_aggregates(db):
+    now = NOW
+    with db.tx() as c:
+        db.put(c, 'trade:ict-g9', {'id': 'ict-g9', 'symbol': 'MCL.v.0',
+                                   'direction': 'short', 'qty': 1,
+                                   'strategy': 'ict-aoi-fade', 'pnl': 25.0,
+                                   'traderspost_sent': True,
+                                   'entered_at': now - 7200,
+                                   'exited_at': now})
+        out = simple.summary(db, c, now)
+    g = out['glance']
+    assert g is not None
+    today = datetime.fromtimestamp(now, CT).date().isoformat()
+    assert g['today']['date'] == today
+    assert g['today']['pnl'] == 25.0
+    assert g['week']['pnl'] == 25.0 and g['month']['pnl'] == 25.0
+    assert g['win_rate']['tracked'] == 1 and g['win_rate']['pct'] == 100.0

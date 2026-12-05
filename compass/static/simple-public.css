@@ -201,3 +201,34 @@ section{margin-top:34px}
 .read b{display:block;margin-bottom:6px;font-size:15px}
 .read p{margin:0;color:var(--muted)}
 footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+/* accordion books (Layout 1) */
+.acc{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);margin-bottom:10px;overflow:hidden}
+.acc.lvl2{border-radius:12px;background:var(--surface);margin-bottom:8px}
+.acc.lvl3{border-radius:10px;background:var(--surface2);margin-bottom:6px}
+.acc-head{appearance:none;background:none;border:0;width:100%;display:flex;align-items:center;gap:12px;padding:15px 16px;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.acc-head:hover{background:var(--surface2)}
+.acc-head:focus-visible{outline:3px solid var(--c-0dte);outline-offset:-3px}
+.acc-titles{display:flex;flex-direction:column;gap:1px;min-width:0}
+.acc-titles .nm{font-weight:700;font-size:16px;letter-spacing:-.01em}
+.acc.lvl2 .acc-titles .nm{font-size:15px}
+.acc.lvl3 .acc-titles .nm{font-size:14px}
+.acc-titles .aka{font-size:12px;color:var(--muted);font-weight:700}
+.acc-total{margin-left:auto;text-align:right;display:flex;flex-direction:column;gap:1px;flex:none}
+.acc-total b{font-size:17px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.acc.lvl2 .acc-total b{font-size:15px}
+.acc.lvl3 .acc-total b{font-size:14px}
+.acc-total span{font-size:12px;color:var(--muted)}
+.acc-head .chev{font-size:22px;line-height:1;color:var(--muted);flex:none;transition:transform .15s ease}
+.acc.open>.acc-head .chev{transform:rotate(90deg)}
+.acc-body{display:none;padding:2px 16px 16px}
+.acc.open>.acc-body{display:block}
+.acc-lead{margin:0 0 10px;font-size:14px;color:var(--muted)}
+.acc-lead b{color:var(--ink)}
+.sub-h{font-size:13px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:16px 0 8px}
+.acc-body .board{margin-bottom:6px}
+.ditem{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.ditem:last-child{border-bottom:0}
+.ditem-main{display:flex;flex-direction:column;gap:1px;min-width:0}
+.ditem-main span{font-size:12px;color:var(--muted)}
+.ditem .rows{border-top:0;padding-top:2px}
+.ditem-res{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums;flex:none}

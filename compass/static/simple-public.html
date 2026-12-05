@@ -18,126 +18,24 @@
   </header>
 
   <!-- TODAY AT A GLANCE -->
-  <div class="today" aria-label="Summary">
-    <div class="stat"><label id="t0l">Today</label><strong id="t0v">—</strong><span id="t0s"></span></div>
-    <div class="stat"><label>This week</label><strong id="t1v">—</strong><span id="t1s"></span></div>
-    <div class="stat"><label id="t2l">This month</label><strong id="t2v">—</strong><span id="t2s"></span></div>
-    <div class="stat"><label>All-time win rate</label><strong id="t3v">—</strong><span id="t3s"></span></div>
+  <div class="today" id="todayStrip" aria-label="Summary">
+    <div class="stat"><label id="t0l">Today</label><strong id="t0v"></strong><span id="t0s"></span></div>
+    <div class="stat"><label>This week</label><strong id="t1v"></strong><span id="t1s"></span></div>
+    <div class="stat"><label id="t2l">This month</label><strong id="t2v"></strong><span id="t2s"></span></div>
+    <div class="stat"><label>All-time win rate</label><strong id="t3v"></strong><span id="t3s"></span></div>
   </div>
 
-  <!-- WHAT EACH THING DOES -->
-  <section aria-labelledby="trackers-h">
+  <!-- THE BOOKS, ONE BY ONE (accordion) -->
+  <section aria-labelledby="books-h">
     <div class="sec-head">
       <div>
-        <h2 id="trackers-h">What each tracker actually does</h2>
-        <p>Five helpers, each watching one kind of setup. If a card sounds confusing, the one-line version is in bold.</p>
+        <h2 id="books-h">The books, one by one</h2>
+        <p>Every tracker is a row, with its headline result on the right. Tap a row to open it — and keep tapping to drill down: week by week, session by session, all the way to the actual trades.</p>
       </div>
-      <span class="hint">Tap any tracker card to drill into it below ↓</span>
+      <span class="hint">Tap any row to drill into it ↓</span>
     </div>
-
-    <div class="trackers">
-      <article class="card pick" data-drill="smoothers" tabindex="0" role="button" aria-pressed="false" aria-label="Drill into Weeklies, ticker by ticker">
-        <div class="card-top">
-          <span class="dot d-smooth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17c4-8 8 2 12-4 2-3 4-4 6-4"/><circle cx="19" cy="9" r="1.6" fill="currentColor"/></svg></span>
-          <div><h3>Weeklies</h3><span class="aka">The patient one</span></div>
-        </div>
-        <p><b>Buys options with a few days to breathe and rides a steady move.</b> Not a same-day gamble — it looks for stocks already moving smoothly in one direction.</p>
-        <dl class="rows">
-          <div><dt>Watches</dt><dd>A shortlist of liquid stocks &amp; ETFs</dd></div>
-          <div><dt>Fires when</dt><dd>Trend + momentum line up for a multi-day hold</dd></div>
-          <div><dt>Then</dt><dd>Real-time alert — 30-min entry window</dd></div>
-        </dl>
-        <span class="cta">Drill down — ticker by ticker ↓</span>
-        <div class="result"><span id="res-smoothers">Loading…</span><span class="pill live">Tracking</span></div>
-      </article>
-
-      <article class="card pick" data-drill="futures" tabindex="0" role="button" aria-pressed="false" aria-label="Drill into Futures, method by method">
-        <div class="card-top">
-          <span class="dot d-futures"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5M4 15l5-6 4 3 7-8"/><path d="M15 4h5v5"/></svg></span>
-          <div><h3>Futures (Micros)</h3><span class="aka">The prop-firm practice</span></div>
-        </div>
-        <p><b>Trades tiny futures contracts (MNQ, MES, gold, silver) using intraday price patterns.</b> Everything is forced flat by 3:45pm CT — nothing held overnight.</p>
-        <dl class="rows">
-          <div><dt>Watches</dt><dd>Micros only — never full-size contracts</dd></div>
-          <div><dt>Fires when</dt><dd>The opening range is swept and reclaimed (the Futures Sweep tracking book, 8 micro roots)</dd></div>
-          <div><dt>Then</dt><dd>Tracked and scored, with alerts — no orders sent, measurement only</dd></div>
-        </dl>
-        <span class="cta">Drill down — method by method ↓</span>
-        <div class="result"><span id="res-futures">Loading…</span><span class="pill test">Tracking</span></div>
-      </article>
-
-      <article class="card pick" data-drill="zeroDte" tabindex="0" role="button" aria-pressed="false" aria-label="Drill into 0DTE, name by name">
-        <div class="card-top">
-          <span class="dot d-0dte"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-          <div><h3>0DTE Options</h3><span class="aka">The same-day sprint</span></div>
-        </div>
-        <p><b>Options that expire today.</b> Cheap, fast, and unforgiving — drawn from the whole 162-name list, not a fixed watchlist. In and out the same session or it's worthless.</p>
-        <dl class="rows">
-          <div><dt>Watches</dt><dd>The whole 162-name list, all day</dd></div>
-          <div><dt>Fires when</dt><dd>A scanner setup passes the funnel's gates</dd></div>
-          <div><dt>Then</dt><dd>The funnel publishes a tracked trade — entries and exits both posted</dd></div>
-        </dl>
-        <span class="cta">Drill down — name by name ↓</span>
-        <div class="result"><span id="res-0dte">Loading…</span><span class="pill test" id="pill-0dte">Tracking</span></div>
-      </article>
-
-      <article class="card pick" data-drill="swings" tabindex="0" role="button" aria-pressed="false" aria-label="Drill into Swings, idea by idea">
-        <div class="card-top">
-          <span class="dot d-swings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18M6 16l4-8 4 5 4-9"/></svg></span>
-          <div><h3>Swings</h3><span class="aka">The multi-day hold</span></div>
-        </div>
-        <p><b>Multi-day option holds, holds over one week.</b> Two forward scorers: C2 weekly momentum baskets and Connors RSI(2) short-dated calls, each measured on real option premium.</p>
-        <dl class="rows">
-          <div><dt>Watches</dt><dd>The 162-name list (C2 weekly) and uptrend dips (Connors)</dd></div>
-          <div><dt>Fires when</dt><dd>C2 rebalances each week; Connors fires on an RSI(2) dip in an uptrend</dd></div>
-          <div><dt>Then</dt><dd>Scored on premium; a Connors-wide tracking book is scored weekly alongside</dd></div>
-        </dl>
-        <span class="cta">Drill down — idea by idea ↓</span>
-        <div class="result"><span id="res-swings">Loading…</span><span class="pill test">Tracking</span></div>
-      </article>
-
-      <article class="card pick" data-drill="flowPulse" tabindex="0" role="button" aria-pressed="false" aria-label="Drill into Flow Pulse, by direction">
-        <div class="card-top">
-          <span class="dot d-flow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" stroke-linejoin="round"/></svg></span>
-          <div><h3>Flow Pulse</h3><span class="aka">Following the big money</span></div>
-        </div>
-        <p><b>Spots when someone drops $1M+ on one directional options bet in 30 minutes.</b> If the bet is lopsided enough (score ≥90, 2× the other side), it flags it and tracks the outcome for 2 weeks.</p>
-        <dl class="rows">
-          <div><dt>Watches</dt><dd>Unusual options flow, all tickers</dd></div>
-          <div><dt>Fires when</dt><dd>≥$1M premium, one direction, ≤45 days out</dd></div>
-          <div><dt>Then</dt><dd>A two-week track opens — win or lose, it's logged</dd></div>
-        </dl>
-        <span class="cta">Drill down — by direction ↓</span>
-        <div class="result"><span id="res-flow">Loading…</span><span class="pill test">Tracking</span></div>
-      </article>
-
-      <article class="card digest-card">
-        <div class="card-top">
-          <span class="dot d-digest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-          <div><h3>The Daily Digest</h3><span class="aka">How you hear about all of it</span></div>
-        </div>
-        <p><b>One message at ~4pm CT on weekdays.</b> Every tracker above, summarized: what opened, what closed, what it made or lost, and what's still running.</p>
-        <dl class="rows">
-          <div><dt>Covers</dt><dd>Every tracker, grouped by type</dd></div>
-          <div><dt>Includes</dt><dd>Day P&amp;L + running hit rate per pattern</dd></div>
-          <div><dt>Still realtime</dt><dd>Discord alerts stay on — the digest is the tidy summary on top</dd></div>
-        </dl>
-        <div class="result"><span>Next digest <b id="digestNext">Today ~4:00pm CT</b></span><span class="pill live">On</span></div>
-      </article>
-    </div>
-  </section>
-
-  <!-- DRILL-DOWN -->
-  <section aria-labelledby="drill-h" id="drillSection">
-    <div class="sec-head">
-      <div>
-        <h2 id="drill-h">Drill-down</h2>
-        <p id="drillSub"></p>
-      </div>
-      <span class="hint"><button type="button" class="backlink" id="drillBack" hidden>← Back</button><span id="drillHintText">Same cards, one level deeper</span></span>
-    </div>
-    <div class="drill-sum" id="drillSum"></div>
-    <div class="trackers" id="drillGrid"></div>
+    <div id="books"><p class="muted-note">Loading…</p></div>
+    <p class="track-note">One digest message at ~4pm CT on weekdays pulls all of this together — what opened, what closed, what it made or lost, and what's still running. Discord alerts stay on in real time; the digest is the tidy summary on top.</p>
   </section>
 
   <!-- SCOREBOARD -->
@@ -145,7 +43,7 @@
     <div class="sec-head">
       <div>
         <h2 id="board-h">Scoreboard — is each one working?</h2>
-        <p>One row per tracker. Every tracker is measurement only — no orders are sent, and the record is the verdict.</p>
+        <p>One row per tracker. Every tracker is measurement only — no orders are sent, and the record is the verdict. Tap a row to open that book above.</p>
       </div>
     </div>
     <div class="board">
@@ -193,7 +91,7 @@
     <div class="sec-head"><div><h2 id="read-h">How to read this page in 30 seconds</h2></div></div>
     <div class="read-grid">
       <div class="read"><b>1 · Start at the top</b><p>Today / this week / this month tells you if the whole operation is green or red. Nothing else matters until that's clear.</p></div>
-      <div class="read"><b>2 · Check the scoreboard</b><p>Win rate alone lies — a tracker can win often and still lose money. Net P&amp;L next to win rate is the honest pair. Tap any tracker card or scoreboard row to see it method by method.</p></div>
+      <div class="read"><b>2 · Open a book</b><p>Each book is a row with its headline result. Tap to open it, then tap again — a week, a session, a method — until you're looking at the actual trades. Win rate alone lies; net P&amp;L next to it is the honest pair.</p></div>
       <div class="read"><b>3 · Read the calendar like a diary</b><p>Streaks of red in one color (use the filter) means that tracker is out of sync with the market right now — not that it's broken forever.</p></div>
     </div>
   </section>
