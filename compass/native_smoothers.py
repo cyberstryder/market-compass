@@ -205,6 +205,32 @@ def compact_line(p):
             f" → ${p['target_price']:.2f} · {messages.cost_text(p)}{messages.friction_text(p)}")
 
 
+def compact_messages(compact, monday):
+    """Render the compact shadow-board messages for the non-detailed
+    picks, packed by LENGTH. Discord rejects message content over
+    2,000 characters (the drainer records such a send as failed), and
+    the old fixed 20-picks-per-batch split outgrew the limit when the
+    lines gained the live-stock and cost segments: the second batch of
+    each of the 2026-11-16 / 11-23 / 11-30 boards ran roughly
+    2,200-2,350 chars, so exactly those 20 picks' entry alerts never
+    reached Discord. Packing reserves the header at its widest
+    possible numbering, so no rendered message can exceed the limit;
+    every pick still appears exactly once, in board order."""
+    lines=[compact_line(p) for p in compact]
+    def header(i,n):
+        return (f"SMOOTHERS — SHADOW BOARD (compact {i}/{n}) | "
+                f"{monday} · scored only · not a buy list\n")
+    reserve=len(header(len(lines),len(lines)))
+    batches=[];batch=[];size=reserve
+    for line in lines:
+        add=len(line)+(len(" | ") if batch else 0)
+        if batch and size+add>2000:
+            batches.append(batch);batch=[];size=reserve;add=len(line)
+        batch.append(line);size+=add
+    if batch:batches.append(batch)
+    return [header(i+1,len(batches))+" | ".join(b) for i,b in enumerate(batches)]
+
+
 def schedule(db,data,now):
     monday=monday_for(now);key=VERSION+':week:'+monday.isoformat()
     with db.tx() as c:
@@ -308,15 +334,12 @@ def schedule(db,data,now):
             # Top 10 by board order get individual detailed alerts; rest compact.
             if board_order.is_detailed(p):
                 queue_signal(db,c,p,'entry',messages.entry(p),now,p['model_entry_time'])
-        # Compact format for the rest of the board (split for Discord
-        # 2000-char limit; batches of 20 since lines grew with the
-        # ref/live stock segment)
+        # Compact format for the rest of the board (packed by length
+        # to stay under Discord's 2000-char content limit — see
+        # compact_messages)
         compact=[p for p in ranked if not board_order.is_detailed(p)]
-        for i in range(0, len(compact), 20):
-            batch=compact[i:i+20]
-            lines=[compact_line(p) for p in batch]
-            msg=f"SMOOTHERS — SHADOW BOARD (compact {i//20+1}/{(len(compact)+19)//20}) | {monday.isoformat()} · scored only · not a buy list\n" + " | ".join(lines)
-            queue(db,c,'smoothers',f"{monday.isoformat()}:compact:{i//20}",{'content':msg},now,event_time=first['open']+3600,cohort_time=first['open']+3600)
+        for i,msg in enumerate(compact_messages(compact,monday.isoformat())):
+            queue(db,c,'smoothers',f"{monday.isoformat()}:compact:{i}",{'content':msg},now,event_time=first['open']+3600,cohort_time=first['open']+3600)
         previews=messages.roster(ranked,monday.isoformat(),now,len(state['errors']))
         for i,payload in enumerate(previews):
             event_key=monday.isoformat()+':summary'+(':'+str(i+1) if i else '')

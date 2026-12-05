@@ -234,6 +234,36 @@ def test_tiers_are_filtered_by_delivery_not_by_tier(db):
     assert 'BBB' not in drill and 'DDD' not in drill
 
 
+def test_legacy_sep21_unresolved_misses_count_as_losses(db):
+    # The 2026-09-21 board's legacy records left its 14 target misses
+    # UNRESOLVED (the 2026-11-23 replay study re-scored the board pick
+    # by pick: 62 of 76 hit). BAC is one of the 14; it must count as a
+    # LOSS, while an UNRESOLVED pick outside the verified set (ZZZ)
+    # stays unresolved. No ownership record: delivery evidence is None,
+    # so every pick is on the delivered basis.
+    with db.tx() as c:
+        _signal(db, c, 's1', '2026-09-21', 'DEMO',
+                _payload(50.0, NOW - 60 * 86400, sid='s1', week='2026-09-21',
+                         ticker='DEMO', cohort=PRE), status='WIN')
+        _signal(db, c, 's2', '2026-09-21', 'BAC',
+                _payload(0.0, NOW - 60 * 86400, sid='s2', week='2026-09-21',
+                         ticker='BAC', status='UNRESOLVED', cohort=PRE),
+                status='UNRESOLVED')
+        _signal(db, c, 's3', '2026-09-21', 'ZZZ',
+                _payload(0.0, NOW - 60 * 86400, sid='s3', week='2026-09-21',
+                         ticker='ZZZ', status='UNRESOLVED', cohort=PRE),
+                status='UNRESOLVED')
+        weeks = simple._weeklies_weeks(db, c)
+        out = simple.summary(db, c, NOW)
+    w = next(x for x in weeks if x['week'] == '2026-09-21')
+    assert w['hits'] == 1 and w['losses'] == 1
+    assert w['scored'] == 2 and w['unresolved'] == 1
+    assert w['win_rate'] == 50.0
+    sm = out['types']['smoothers']
+    assert sm['stats']['tracked'] == 2 and sm['stats']['wins'] == 1
+    assert sm['stats']['unresolved'] == 1
+
+
 def test_detail_views_keep_and_mark_undelivered(db):
     with db.tx() as c:
         _own(db, c)

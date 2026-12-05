@@ -182,7 +182,9 @@ def _smoothers(db, c, now):
         p = r.get("payload") or {}
         if not isinstance(p, dict):
             continue
-        status = r.get("status") or p.get("status")
+        status = _outcome_status(r.get("week") or p.get("week"),
+                                 r.get("ticker"),
+                                 r.get("status") or p.get("status"))
         pnl = option_result(p).get("net_pnl")
         if evidence is not None and not _smoother_alert_delivered(
                 evidence, r.get("id") or p.get("id"),
@@ -273,6 +275,27 @@ def _smoothers(db, c, now):
 _TIER_ORDER = {"A+": 0, "A": 1, "B": 2, "WATCH": 3}
 
 
+# Legacy outcome correction (display/counting layer only — the stored
+# board rows are untouched). The week of 2026-09-21 predates reliable
+# outcome recording: its 14 target misses were left UNRESOLVED in the
+# board records, so the week read as 62 scored / 62 hits. The
+# 2026-11-23 replay study re-scored that board pick by pick from
+# production rows (saved per-pick results in the study's
+# week-2026-09-21.json): 62 of 76 picks hit target, and its 14 misses
+# are exactly the 14 picks still stored UNRESOLVED. Those picks count
+# as LOSS wherever this module counts or displays a Smoothers outcome.
+_LEGACY_LOSSES = {
+    "2026-09-21": {"BAC", "CAT", "COST", "CRWD", "HOOD", "MRK", "MSFT",
+                   "MU", "NKE", "QCOM", "SHOP", "TGT", "TMO", "TSLA"},
+}
+
+
+def _outcome_status(week, ticker, status):
+    if status == "UNRESOLVED" and ticker in _LEGACY_LOSSES.get(week or "", ()):
+        return "LOSS"
+    return status
+
+
 def _weeklies_weeks(db, c):
     """Per-week Weeklies history for the public page's Weeklies section:
     one entry per board week, newest first, on the same basis as the
@@ -300,7 +323,8 @@ def _weeklies_weeks(db, c):
             "unresolved": 0, "excluded": 0, "undelivered": 0,
             "pnls": [], "tiers": {}, "pick_rows": []})
         ticker = r.get("ticker") or "?"
-        status = r.get("status") or p.get("status")
+        status = _outcome_status(week, ticker,
+                                 r.get("status") or p.get("status"))
         pnl = option_result(p).get("net_pnl")
         tier = p.get("quality_tier") or p.get("tier") or "Untiered"
         delivered = True
@@ -1154,7 +1178,7 @@ def _detail_smoothers_this_week(db, c, now):
         if not isinstance(p, dict):
             continue
         ticker = r.get("ticker") or "?"
-        status = r.get("status") or "?"
+        status = _outcome_status(week_row, ticker, r.get("status") or "?")
         res = option_result(p)
         pnl = res.get("net_pnl")
         direction = (p.get("direction") or "").upper()
@@ -1218,8 +1242,8 @@ def _detail_smoothers(db, c, now, name):
         # Public detail shows only weeks with real, measured option P&L.
         if pnl is None:
             continue
-        status = r.get("status") or "?"
         week = r.get("week") or "?"
+        status = _outcome_status(week, name, r.get("status") or "?")
         try:
             dt = datetime.fromisoformat(week)
             wl = dt.strftime("%b %d, %Y")

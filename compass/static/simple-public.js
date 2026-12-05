@@ -139,8 +139,10 @@ function tableHtml(head, rowsHtml){
 var STATUS_LABEL = { WIN:'Target hit', LOSS:'Missed', UNRESOLVED:'Unresolved', OPEN:'Still open' };
 function weekAcc(w){
   var total = '<b class="' + signCls(w.net) + '">' + money(w.net) + '</b>';
-  var sub = 'tracked P&L · ' + num(w.hits) + ' of ' + num(w.scored) + ' targets';
-  var items = ['<b>' + num(w.picks) + '</b> picks',
+  var board = (w.picks || 0) + (w.undelivered || 0);
+  var sub = 'tracked P&L · ' + num(w.scored) + ' of ' + num(board) + ' board picks scored · '
+    + num(w.hits) + ' target hits';
+  var items = ['<b>' + num(w.picks) + '</b> alerts delivered of <b>' + num(board) + '</b> board picks',
     '<b>' + num(w.hits) + '</b> target hits · <b>' + num(w.losses) + '</b> misses'
       + (w.scored ? ' · ' + pct(w.win_rate) : ''),
     '<b>' + money(w.net) + '</b> tracked P&L over <b>' + num(w.measured) + '</b> measured picks'];
