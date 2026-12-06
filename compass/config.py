@@ -105,6 +105,10 @@ class Config:
     # Trend-Day Watcher shadow book (2026-12-05): default OFF — it arms
     # only when its registration freezes and the build is verified.
     trend_day_watcher: bool = field(default_factory=lambda: env("TREND_DAY_WATCHER_ENABLED","false")=="true")
+    # Call–Put IV-Spread forward accrual shadow book (2026-12-06):
+    # default OFF — it arms only when its registration is frozen and
+    # the build is production-verified.
+    iv_spread_shadow: bool = field(default_factory=lambda: env("IV_SPREAD_ENABLED","false")=="true")
     alpaca_option_stream: bool = field(default_factory=lambda: env("ALPACA_OPTION_STREAM_ENABLED","false")=="true")
     flow_pulse_webhook: str = field(default_factory=lambda: env("DISCORD_FLOW_PULSE_WEBHOOK_URL",""))
     ict_push_enabled: bool = field(default_factory=lambda: env("ICT_PUSH_ENABLED","false")=="true")

@@ -1079,6 +1079,10 @@ class Engine:
         if getattr(self.cfg, 'trend_day_watcher', False):
             from .trend_day import scan as trend_day_scan
             trend_day_summary = self._pre_ict_unit('trend_day',now,lambda c: trend_day_scan(self.db,c,self.cfg,now))
+        iv_spread_summary = None
+        if getattr(self.cfg, 'iv_spread_shadow', False):
+            from .iv_spread import scan as iv_spread_scan
+            iv_spread_summary = self._pre_ict_unit('iv_spread',now,lambda c: iv_spread_scan(self.db,c,self.cfg,now))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan

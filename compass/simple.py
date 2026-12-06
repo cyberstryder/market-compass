@@ -2072,6 +2072,35 @@ def _tracking_scanner(db, c, now):
                        "bar": card.get("graduation_bar") or {}}}
 
 
+def _tracking_iv_spread(db, c, now):
+    """Call–Put IV-Spread forward accrual shadow book (2026-12-06):
+    monthly IV-spread quintiles on the 162-name list, scored on
+    20-session SPY-relative underlying holds. Measurement only —
+    no alerts, no bookings, no options priced. Degrades to an
+    unavailable block, never an error."""
+    try:
+        from . import iv_spread
+        from .config import Config
+        st = iv_spread.status(db, c, Config(), now)
+        recent = iv_spread.scorecard(db, c).get("recent")
+    except Exception:
+        return {"available": False}
+    return {"available": True, "enabled": st.get("enabled"),
+            "last_eval_at": st.get("last_eval_at"),
+            "first_armed_date": st.get("first_armed_date"),
+            "last_formation": st.get("last_formation"),
+            "totals": st.get("totals"),
+            "book": st.get("book"),
+            "t_stat": st.get("t_stat"),
+            "halves": st.get("halves"),
+            "legs": st.get("legs"),
+            "placebo": st.get("placebo"),
+            "cohorts": st.get("cohorts"),
+            "verdict": st.get("verdict"),
+            "early_flag": st.get("early_flag"),
+            "recent": recent}
+
+
 def _tracking_trend_day(db, c, now):
     """Trend-Day Watcher shadow book (2026-12-05): triggers on the
     162-name list scored on the ±50% bracket and 15:45 ET flatten
@@ -2238,6 +2267,7 @@ def tracking(db, c, now):
                     ("stock_sweeps", _tracking_stock_sweeps),
                     ("scanner", _tracking_scanner),
                     ("trend_day", _tracking_trend_day),
+                    ("iv_spread", _tracking_iv_spread),
                     ("iceberg", _tracking_iceberg)):
         try:
             out[key] = fn(db, c, now)
