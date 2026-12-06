@@ -38,7 +38,7 @@ def test_simple_route_payload_shape_unchanged(tmp_path, monkeypatch):
     assert set(body.keys()) == {'asof', 'types', 'tracking', 'glance'}
     assert set(body['tracking'].keys()) == {
         'futures_sweep', 'futures_week', 'mym_tom', 'stock_sweeps',
-        'scanner', 'iceberg'}
+        'scanner', 'trend_day', 'iceberg'}
 
 
 def test_simple_route_caches_within_ttl(tmp_path, monkeypatch):

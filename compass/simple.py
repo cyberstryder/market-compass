@@ -2060,6 +2060,29 @@ def _tracking_scanner(db, c, now):
                        "bar": card.get("graduation_bar") or {}}}
 
 
+def _tracking_trend_day(db, c, now):
+    """Trend-Day Watcher shadow book (2026-12-05): triggers on the
+    162-name list scored on the ±50% bracket and 15:45 ET flatten
+    rulers. Measurement only — no alerts, no bookings. Degrades to an
+    unavailable block, never an error."""
+    try:
+        from . import trend_day
+        from .config import Config
+        st = trend_day.status(db, c, Config(), now)
+        recent = trend_day.scorecard(db, c).get("recent")
+    except Exception:
+        return {"available": False}
+    return {"available": True, "enabled": st.get("enabled"),
+            "last_eval_at": st.get("last_eval_at"),
+            "today": st.get("today"),
+            "totals": st.get("totals"),
+            "flatten_ruler": st.get("flatten_ruler"),
+            "bracket_ruler": st.get("bracket_ruler"),
+            "verdict": st.get("verdict"),
+            "early_flag": st.get("early_flag"),
+            "recent": recent}
+
+
 def _tracking_iceberg(db, c, now):
     from . import iceberg
     summ = iceberg.summarize(db, c, now)
@@ -2195,6 +2218,7 @@ def tracking(db, c, now):
                     ("mym_tom", _tracking_mym_tom),
                     ("stock_sweeps", _tracking_stock_sweeps),
                     ("scanner", _tracking_scanner),
+                    ("trend_day", _tracking_trend_day),
                     ("iceberg", _tracking_iceberg)):
         try:
             out[key] = fn(db, c, now)

@@ -669,4 +669,19 @@ def active_contracts(db, c, now):
                 symbols.append(sym)
     except Exception:
         pass
+    # Same for the Trend-Day Watcher shadow book (compass/trend_day.py;
+    # literal prefix to avoid an import cycle — trend_day imports this
+    # module for its pricing constants).
+    try:
+        shadows = db.prefix(c, "shadow:trend-day-")
+        for sid, s in shadows.items():
+            if not isinstance(s, dict):
+                continue
+            if s.get("status") != "open":
+                continue
+            sym = s.get("symbol")
+            if sym:
+                symbols.append(sym)
+    except Exception:
+        pass
     return symbols

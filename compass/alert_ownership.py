@@ -323,6 +323,20 @@ def format_message(row):
     q=p.get('last_quote') or p.get('quote') or {}
     lines=[f"{LABELS[pub['category']]} | {pub['event']} | {o['underlying']} {o['strike']:g} {o['type']} · {o['expiration']}",
            '[RESEARCH SIGNAL] — no broker order',f"Trade ID: {pub['trade_id']}",f"Holding plan: {pub['horizon']}"]
+    # Trend-Day Watcher trigger cards (Josh, 2026-12-06): a display
+    # copy of the shadow record in this same verbose format, marked
+    # TRACKING in the first line and carrying the trigger context the
+    # generic publication lines do not render.
+    tdi=p.get('trend_day')
+    if isinstance(tdi,dict):
+        lines[0]=f"TRACKING — TREND-DAY WATCHER | {pub['event']} | {o['underlying']} {o['strike']:g} {o['type']} · {o['expiration']}"
+        lines[1]='[TRACKING] — shadow record only, no broker order'
+        trig=f"Trigger: {tdi.get('rule') or '—'} · {tdi.get('direction') or '—'}"
+        if numeric(tdi.get('spot')):trig+=f" · spot ${tdi['spot']:,.2f}"
+        if numeric(tdi.get('ask')):trig+=f" · trigger ask ${tdi['ask']:.2f}"
+        reasons=', '.join(tdi.get('watch_reasons') or []) or '—'
+        watch='Watch: '+reasons+(' · crowding-admitted' if tdi.get('crowded') else '')
+        lines[2:2]=[trig,watch]
     if q and all(numeric(q.get(k)) for k in ('bid','ask','ts')):
         lines.append(f"Observed bid / ask: ${q['bid']:.2f} / ${q['ask']:.2f} · {datetime.fromtimestamp(q['ts'],CT).strftime('%H:%M:%S CT')}")
         lines.append('Quote source: '+str(q.get('source') or 'not supplied'))

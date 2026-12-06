@@ -1075,6 +1075,10 @@ class Engine:
         if getattr(self.cfg, 'zero_dte_paper', True):
             from .zero_dte_paper import scan as zero_dte_paper_scan
             zero_dte_summary = self._pre_ict_unit('zero_dte',now,lambda c: zero_dte_paper_scan(self.db,c,self.cfg,now))
+        trend_day_summary = None
+        if getattr(self.cfg, 'trend_day_watcher', False):
+            from .trend_day import scan as trend_day_scan
+            trend_day_summary = self._pre_ict_unit('trend_day',now,lambda c: trend_day_scan(self.db,c,self.cfg,now))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan
