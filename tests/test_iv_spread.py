@@ -148,6 +148,18 @@ def test_signed_rel_pnl():
 
 # ------------------------------------------------------------ scan flow --
 
+def test_enabled_from_status_row():
+    now = 1_800_000_000.0
+    assert ivs.enabled_from_status_row({'at': now - 60}, now) is True
+    assert ivs.enabled_from_status_row({'at': now - 60,
+                                        'enabled': True}, now) is True
+    assert ivs.enabled_from_status_row({'at': now - 60,
+                                        'enabled': False}, now) is False
+    assert ivs.enabled_from_status_row({'at': now - 3600}, now) is False
+    assert ivs.enabled_from_status_row({}, now) is False
+    assert ivs.enabled_from_status_row(None, now) is False
+
+
 def test_scan_disabled_is_noop(db):
     c = Config(local=True, risk=100)
     c.iv_spread_shadow = False

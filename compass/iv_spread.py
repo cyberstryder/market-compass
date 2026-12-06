@@ -623,6 +623,25 @@ def scorecard(db, c, cfg=None):
     }
 
 
+# The status row is the engine's attestation that the scan is
+# live: the dashboard's own Config never carries IV_SPREAD_ENABLED
+# (the flag is set on the engine service only), so the page must
+# source `enabled` from the row, never from a local Config read.
+STATUS_FRESH_S = 300
+
+
+def enabled_from_status_row(last, now):
+    """True only when the engine-written status row attests the
+    scan is live: present, fresh (<= STATUS_FRESH_S old), and not
+    explicitly stamped disabled."""
+    if not isinstance(last, dict):
+        return False
+    at = last.get("at")
+    if not at or (now - at) > STATUS_FRESH_S:
+        return False
+    return last.get("enabled", True) is not False
+
+
 def status(db, c, cfg, now):
     """Production-verification surface: enablement, the arming date
     the scan recorded, cohort state, and the scorecard totals."""
@@ -677,7 +696,8 @@ def scan(db, c, cfg, now=None):
         formed = None
     closed = update(db, c, now)
     db.put(c, STATUS_KEY, {
-        "at": now, "date": _day(now), "first_armed_date": armed_date,
+        "at": now, "date": _day(now), "enabled": True,
+        "first_armed_date": armed_date,
         "last_formation": ({"month": formed.get("month"),
                             "status": formed.get("status")}
                            if formed else last.get("last_formation"))})

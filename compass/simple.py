@@ -2083,9 +2083,16 @@ def _tracking_iv_spread(db, c, now):
         from .config import Config
         st = iv_spread.status(db, c, Config(), now)
         recent = iv_spread.scorecard(db, c).get("recent")
+        row = db.get(c, "iv_spread:status", {}) or {}
     except Exception:
         return {"available": False}
-    return {"available": True, "enabled": st.get("enabled"),
+    # `enabled` comes from the engine-written status row, not this
+    # process's Config: IV_SPREAD_ENABLED is set on the engine
+    # service only, so the dashboard's own Config reads False even
+    # while the book is armed and scanning. A fresh row is the
+    # engine's attestation; absent/stale rows never claim enabled.
+    enabled = iv_spread.enabled_from_status_row(row, now)
+    return {"available": True, "enabled": enabled,
             "last_eval_at": st.get("last_eval_at"),
             "first_armed_date": st.get("first_armed_date"),
             "last_formation": st.get("last_formation"),
