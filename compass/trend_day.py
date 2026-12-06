@@ -514,6 +514,32 @@ def scorecard(db, c, cfg=None):
     }
 
 
+# The engine scan writes the trend_day:status row on every pass it
+# runs (SCAN_THROTTLE = 20s) and returns early — writing nothing —
+# when the flag is off, so a FRESH row is the engine's own
+# attestation that the book is armed. Readers in processes whose
+# Config cannot see the engine's flag (the dashboard, where
+# TREND_DAY_WATCHER_ENABLED is not set) must source `enabled` from
+# this row, never from their own Config. 300s is ~15 scan cadences:
+# loose enough to ride out a normal engine redeploy, tight enough
+# that a disabled or dead book stops claiming enabled in minutes.
+STATUS_FRESH_S = 300
+
+
+def enabled_from_status_row(last, now):
+    """True only when the engine-written status row attests the
+    scan is live: present, fresh (<= STATUS_FRESH_S old), and not
+    explicitly stamped disabled. Rows written before the row
+    carried an `enabled` stamp attest by presence + freshness —
+    scan() only writes the row on a pass it actually ran."""
+    if not isinstance(last, dict):
+        return False
+    at = last.get("at")
+    if not at or (now - at) > STATUS_FRESH_S:
+        return False
+    return last.get("enabled", True) is not False
+
+
 def status(db, c, cfg, now):
     """Production-verification surface: enablement, the last
     evaluation stamp the scan wrote, today's watch set and triggers,
@@ -582,7 +608,7 @@ def scan(db, c, cfg, now=None):
     except Exception:
         pass
     db.put(c, "trend_day:status", {
-        "at": now, "date": _day(now), "watch": watch,
+        "at": now, "date": _day(now), "enabled": True, "watch": watch,
         "triggers": sorted(x for x in triggers_today if x)})
     return {"ran": True, "opened": opened, "closed": closed}
 

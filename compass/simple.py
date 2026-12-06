@@ -2082,9 +2082,16 @@ def _tracking_trend_day(db, c, now):
         from .config import Config
         st = trend_day.status(db, c, Config(), now)
         recent = trend_day.scorecard(db, c).get("recent")
+        row = db.get(c, "trend_day:status", {}) or {}
     except Exception:
         return {"available": False}
-    return {"available": True, "enabled": st.get("enabled"),
+    # `enabled` comes from the engine-written status row, not this
+    # process's Config: TREND_DAY_WATCHER_ENABLED is set on the
+    # engine service only, so the dashboard's own Config reads False
+    # even while the book is armed and scanning. A fresh row is the
+    # engine's attestation; absent/stale rows never claim enabled.
+    enabled = trend_day.enabled_from_status_row(row, now)
+    return {"available": True, "enabled": enabled,
             "last_eval_at": st.get("last_eval_at"),
             "today": st.get("today"),
             "totals": st.get("totals"),

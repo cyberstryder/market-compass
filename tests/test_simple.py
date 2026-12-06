@@ -33,6 +33,29 @@ def _smoothers_payload(net_pnl, resolved_at):
                 exit_quote=q(exit_bid, exit_bid + 0.1, int(resolved_at * 1000)))
 
 
+def test_trend_day_enabled_comes_from_status_row(db):
+    # /api/simple runs in the dashboard process, whose Config never
+    # carries TREND_DAY_WATCHER_ENABLED (engine service only) — the
+    # readout must take `enabled` from the engine-written status
+    # row. Fresh row -> True even though this process's Config()
+    # defaults the flag off; stale or absent row -> False.
+    now = NOW
+    with db.tx() as c:
+        out = simple._tracking_trend_day(db, c, now)
+        assert out['available'] is True and out['enabled'] is False
+        db.put(c, 'trend_day:status',
+               {'at': now, 'date': '2026-12-06', 'enabled': True,
+                'watch': [], 'triggers': []})
+        out = simple._tracking_trend_day(db, c, now)
+        assert out['enabled'] is True
+        assert out['last_eval_at'] == now
+        db.put(c, 'trend_day:status',
+               {'at': now - 301, 'date': '2026-12-06', 'enabled': True,
+                'watch': [], 'triggers': []})
+        out = simple._tracking_trend_day(db, c, now)
+        assert out['enabled'] is False
+
+
 def test_smoothers_and_futures_aggregation(db):
     now = NOW
     with db.tx() as c:

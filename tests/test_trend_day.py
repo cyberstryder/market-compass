@@ -253,6 +253,34 @@ def test_scan_writes_status_row(db, cfg):
     assert st['today']['watch_count'] == 0
 
 
+def test_enabled_from_status_row():
+    # The dashboard readout sources `enabled` from this row because
+    # its own Config never carries the engine-only flag. Absent,
+    # malformed, or stale rows must never attest enabled.
+    assert td.enabled_from_status_row({}, NOW) is False
+    assert td.enabled_from_status_row(None, NOW) is False
+    assert td.enabled_from_status_row({'date': '2026-12-04'}, NOW) is False
+    assert td.enabled_from_status_row({'at': NOW}, NOW) is True
+    assert td.enabled_from_status_row({'at': NOW, 'enabled': True},
+                                      NOW) is True
+    assert td.enabled_from_status_row({'at': NOW, 'enabled': False},
+                                      NOW) is False
+    fresh_edge = NOW - td.STATUS_FRESH_S
+    assert td.enabled_from_status_row({'at': fresh_edge}, NOW) is True
+    assert td.enabled_from_status_row({'at': fresh_edge - 1}, NOW) is False
+
+
+def test_scan_status_row_attests_enabled_then_ages_out(db, cfg):
+    saturday = datetime(2026, 12, 5, 18, 0, tzinfo=UTC).timestamp()
+    with db.tx() as c:
+        td.scan(db, c, cfg, saturday)
+        row = db.get(c, 'trend_day:status', {})
+    assert row.get('enabled') is True
+    assert td.enabled_from_status_row(row, saturday) is True
+    later = saturday + td.STATUS_FRESH_S + 1
+    assert td.enabled_from_status_row(row, later) is False
+
+
 # --------------------------------------------- detector (FROZEN) --
 
 def bars(start_ts, specs):
