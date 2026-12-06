@@ -41,10 +41,19 @@ RETENTION = {
     # the chain_eod twin taken just after the open for the Overnight
     # Morning-Change cell. Same permanence treatment as chain_eod.
     'chain_open': 7,
+    # Dark pool prints (compass/darkpool.py, 2026-12-06): each distinct
+    # print archived once as an event. Same permanence treatment as
+    # chain_eod/chain_open — the events archive is the only dark-pool
+    # history that exists, so the R2 copy lands promptly (7d) and
+    # archive_prune registers the kind at a permanence horizon.
+    'darkpool_print': 7,
     'matrix_raw': 90,
     'vendor_flow': 180,
     'flow': 180,
     'option_trade': 180,
+    # Flow Pulse per-scan pulse observations (compass/flow_pulse.py,
+    # 2026-12-06): the time series behind the fired-pulse audit events.
+    'flow_pulse_obs': 180,
     'exposure': 90,
     # Bars/audit retention cut 365d -> 180d by Josh's approval 2026-11-19
     # (deeper prune ahead of the disk-release VACUUM FULL). Quotes were
@@ -77,7 +86,7 @@ AUDIT_KINDS = ('alert', 'signal', 'paper_decision', 'breakout_event',
     'futures_assessment', 'research', 'daily', 'native_handoff',
     'native_target_check', 'native_route_revision', 'native_premium',
     'native_config', 'option_subscription', 'strategy_revision',
-    'secondary_review', 'secondary_error')
+    'secondary_review', 'secondary_error', 'flow_pulse')
 
 DAY = 86400
 

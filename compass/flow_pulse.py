@@ -249,6 +249,8 @@ def scan(db, c, cfg, now):
     db.put(c, 'flow_pulse:scanned_at', now)
     db.put(c, 'flow_pulse:latest', {'at': now, 'pulses': pulses,
                                     'fired_today': len(fired)})
+    # Append-only observation archive (failure-isolated; never raises).
+    _archive_observations(db, c, pulses, today, now)
     try:
         update_tracking_peaks(db, c, now)
         evaluate_tracking(db, c, cfg, now)
@@ -256,6 +258,37 @@ def scan(db, c, cfg, now):
         pass
     return {'ran': True, 'pulses': len(pulses), 'fired': len(fired),
             'pushed': pushed}
+
+
+def _archive_observations(db, c, pulses, today, now):
+    """Append-only archive of every detected pulse observation (2026-12-06).
+
+    The 'flow_pulse' events record first fire per day/symbol/direction;
+    the full per-scan pulse state otherwise lived only in
+    flow_pulse:latest, overwritten every scan — so a pulse that kept
+    building after its first fire left no trace. Each observation now
+    lands as a 'flow_pulse_obs' event, keyed on the pulse's window end,
+    print count and directional premium: a scan that changes nothing
+    writes nothing, and a growing pulse leaves a time series.
+
+    Returns the number of NEW observations archived, or None on failure.
+    Never raises: appends run inside a savepoint so a database error
+    cannot poison the scan's own transaction.
+    """
+    try:
+        new = 0
+        with c.begin_nested():
+            for pulse in pulses or []:
+                key = identity('flow_pulse_obs', today, pulse['symbol'],
+                               pulse['direction'], pulse.get('window_end'),
+                               pulse.get('print_count'),
+                               round(pulse.get('directional_premium') or 0, 2))
+                if db.append(c, 'flow_pulse_obs', 'flow_pulse',
+                             pulse['symbol'], now, pulse, key=key):
+                    new += 1
+        return new
+    except Exception:
+        return None
 
 
 def _maybe_queue_push(db, c, cfg, pulse, today, now):

@@ -522,3 +522,55 @@ def test_closed_track_reports_peak_return(db):
     assert rec['peak_return_pct'] == round(100 * 186.70 / 311.0, 2)
     assert tr['hit_plus_50'] == 1
     assert tr['avg_peak_return_pct'] == rec['peak_return_pct']
+
+
+# --- append-only observation archive (2026-12-06) ---
+
+def _fresh_rows(now):
+    from compass.market import day as _day
+    rows = [prow(ts=now - 300, expiry=_live_expiry())]
+    for r in rows:
+        r['payload']['source_ts'] = now - 300
+        r['source_ts'] = now - 300
+        r['day'] = _day(now)
+    return rows
+
+
+def test_scan_archives_observations(db):
+    now = time.time()
+    _insert_flow(db, _fresh_rows(now))
+    with db.tx() as c:
+        out = fp.scan(db, c, Cfg(), now)
+    assert out['ran'] and out['fired'] == 1
+    with db.tx() as c:
+        obs = db.recent(c, 'flow_pulse_obs')
+    assert len(obs) == 1
+    assert obs[0]['symbol'] == 'HOOD'
+    assert obs[0]['payload']['direction'] == 'bullish'
+    assert obs[0]['payload']['directional_premium'] == 1700000
+    # A later scan over the unchanged window writes no duplicate.
+    with db.tx() as c:
+        fp.scan(db, c, Cfg(), now + 61)
+    with db.tx() as c:
+        assert len(db.recent(c, 'flow_pulse_obs')) == 1
+
+
+def test_scan_observation_archive_failure_isolated(db, monkeypatch):
+    from compass.store import Store as _Store
+    real_append = _Store.append
+
+    def flaky(self, c, kind, *a, **k):
+        if kind == 'flow_pulse_obs':
+            raise RuntimeError('obs archive down')
+        return real_append(self, c, kind, *a, **k)
+    monkeypatch.setattr(_Store, 'append', flaky)
+    now = time.time()
+    _insert_flow(db, _fresh_rows(now))
+    with db.tx() as c:
+        out = fp.scan(db, c, Cfg(), now)
+    # The pulse still fires and the live state row is written.
+    assert out['ran'] and out['fired'] == 1
+    with db.tx() as c:
+        latest = db.get(c, 'flow_pulse:latest')
+        assert len(db.recent(c, 'flow_pulse')) == 1
+    assert latest and latest['fired_today'] == 1

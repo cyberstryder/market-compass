@@ -6,6 +6,9 @@ This module discovers the tool at runtime via tools/list, then calls it.
 
 Design:
 - scan() runs on its own throttle, stores darkpool:latest in the DB.
+- Every distinct print is also archived append-only as a 'darkpool_print'
+  event (archive_prints); the state row alone would lose prints within
+  minutes of the next scan.
 - Flow Pulse reads the stored data for confirmation (no blocking on tick).
 - Evidence only: confirmation is context on pulses, never a standalone trigger.
 
@@ -13,6 +16,8 @@ MCP is JSON-RPC 2.0 over POST. A bare tools/call is accepted (no initialize
 handshake), one POST per call.
 """
 import time
+
+from .store import identity
 
 MCP_URL = "https://api.traderdaddy.pro/api/v1/mcp"
 VERSION = "darkpool-v1"
@@ -160,6 +165,53 @@ def _normalize_print(raw):
     }
 
 
+def _print_key(p):
+    """Stable dedup key for one print. A print is a fact: the MCP tool
+    re-serves a recent window on every scan, so the same print must land
+    in the archive exactly once."""
+    if p.get("ts") is not None:
+        return identity('darkpool_print', p.get("symbol"), p.get("ts"),
+                        p.get("price"), p.get("shares"), p.get("notional"))
+    return identity('darkpool_print', p.get("symbol"), p.get("price"),
+                    p.get("shares"), p.get("notional"), p.get("direction"),
+                    p.get("raw") or {})
+
+
+def archive_prints(db, c, prints, now, tool_name=None):
+    """Append-only events archive for dark pool prints (2026-12-06).
+
+    Until now prints lived only in the darkpool:latest state row,
+    overwritten every scan — past prints were gone within minutes, which
+    left dark-pool accumulation techniques untestable. Each distinct
+    print now lands once as a 'darkpool_print' event (kind registered in
+    archive_prune.EVENT_POLICY and copy_archive.RETENTION, so the R2
+    copy pump keeps the second copy like chain_eod/chain_open).
+
+    Returns the number of NEW prints archived, or None on failure.
+    Never raises: the appends run inside a savepoint so even a database
+    error cannot poison the scan's own transaction — capture is
+    best-effort beside the live state row, never a failure mode for it.
+    """
+    try:
+        new = 0
+        with c.begin_nested():
+            for p in prints or []:
+                symbol = p.get("symbol")
+                if not symbol:
+                    continue
+                payload = dict(p)
+                payload['tool'] = tool_name
+                payload['scan_at'] = now
+                ts = p.get("ts")
+                if db.append(c, 'darkpool_print', 'darkpool', symbol,
+                             ts if ts is not None else now, payload,
+                             key=_print_key(p)):
+                    new += 1
+        return new
+    except Exception:
+        return None
+
+
 def scan(db, c, cfg, now):
     """Throttled pass: discover tool once, fetch dark pool prints, store."""
     if not getattr(cfg, 'darkpool', True):
@@ -198,7 +250,16 @@ def scan(db, c, cfg, now):
                 'prints': prints[:200]})
         db.health('darkpool', 'available',
                   '%d prints via %s' % (len(prints), tool_name), poll_ts=now)
-        return {'ran': True, 'prints': len(prints), 'tool': tool_name}
+        # Append-only archive of every print (the state row above keeps
+        # only the latest window). Failure-isolated: archive_prints never
+        # raises, and the extra guard keeps even a surprise there from
+        # failing the scan.
+        try:
+            archived = archive_prints(db, c, prints, now, tool_name)
+        except Exception:
+            archived = None
+        return {'ran': True, 'prints': len(prints), 'tool': tool_name,
+                'archived': archived}
     except Exception as e:
         db.put(c, 'darkpool:scanned_at', now)
         db.health('darkpool', 'error', 'MCP dark pool fetch failed: %s' % type(e).__name__,
