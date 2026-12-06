@@ -692,7 +692,7 @@ def _swings(db, c, now):
     c2n = c2.get('counts') or {}
     if c2n:
         drill.append(_drill(
-            "C2 weekly momentum (premium scorer)",
+            "C2 weekly momentum (premium scorer) — CLOSED 2026-12-06",
             "Weekly 12-1 cross-sectional momentum basket, scored on "
             "option premium. %d episodes created · %d opened · %d "
             "closed · %d open · %d data gaps. Last rebalance %s. "
@@ -701,7 +701,10 @@ def _swings(db, c, now):
                 c2n.get('created', 0), c2n.get('opened', 0),
                 c2n.get('closed', 0), c2n.get('open', 0),
                 c2n.get('data_gap', 0),
-                c2.get('last_rebalance_date') or '—'),
+                c2.get('last_rebalance_date') or '—')
+            + " CLOSED 2026-12-06 by Josh's decision (DOESN'T WORK): "
+              "no new episodes are created; open episodes exit on "
+              "their own frozen rules.",
             {"tracked": c2n.get('closed', 0), "wins": 0,
              "win_rate": None, "pnl": None}))
     cn = _shadow_state(db, c, 'connors_ssc:state')
@@ -712,7 +715,7 @@ def _swings(db, c, now):
         prem_net = round(sum((v or {}).get('net', 0.0)
                              for v in ask_lines.values()), 2)
         drill.append(_drill(
-            "Connors RSI(2) short-dated calls (premium cell)",
+            "Connors RSI(2) short-dated calls (premium cell) — CLOSED 2026-12-06",
             "Outright long calls (DTE 5-14, delta 0.30-0.70) on "
             "RSI(2) dips in uptrends, scored on premium. %d episodes "
             "created · %d opened · %d closed · %d open · %d data "
@@ -721,7 +724,10 @@ def _swings(db, c, now):
             "arrears alongside. A FAIL closes the family." % (
                 cnn.get('created', 0), cnn.get('opened', 0),
                 cnn.get('closed', 0), cnn.get('open', 0),
-                cnn.get('data_gap', 0)),
+                cnn.get('data_gap', 0))
+            + " CLOSED 2026-12-06 by Josh's decision (DOESN'T WORK): "
+              "no new episodes are created; the Connors-wide shadow's "
+              "weekly scoring is stopped with its final totals frozen.",
             {"tracked": prem_n, "wins": 0, "win_rate": None,
              "pnl": prem_net if prem_n else None}))
     for rule in sorted(per_rule):
@@ -736,15 +742,21 @@ def _swings(db, c, now):
     stats = _stats(all_trades)
     stats["programs"] = {
         "c2": {"counts": c2n,
-               "last_rebalance": c2.get('last_rebalance_date')},
-        "connors": {"counts": cnn},
-        "connors_wide": {"reporting": "weekly in arrears (digest)"},
+               "last_rebalance": c2.get('last_rebalance_date'),
+               "closed": "2026-12-06"},
+        "connors": {"counts": cnn, "closed": "2026-12-06"},
+        "connors_wide": {"reporting": "CLOSED 2026-12-06 — final "
+                         "totals frozen (digest Shadow Books line)",
+                         "closed": "2026-12-06"},
     }
     # The idea generator (the closed three-rule family) was retired
     # 2026-11-01; the live program is the two premium scorers above.
     desc = ("Weekly momentum baskets (C2) and short-dated Connors "
             "RSI(2) calls, forward-scored on option premium since "
-            "2026-11-03. The old daily idea generator was retired "
+            "2026-11-03. Both scorers were CLOSED 2026-12-06 by "
+            "Josh's decision (DOESN'T WORK) — no new episodes; open "
+            "episodes exit on their own rules and the history is "
+            "preserved. The old daily idea generator was retired "
             "2026-11-01; its history is preserved in the last drill.")
     how = ("C2 rebalances weekly (12-1 cross-sectional momentum); "
            "Connors buys short-dated calls on RSI(2) dips in "

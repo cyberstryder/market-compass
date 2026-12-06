@@ -610,10 +610,15 @@ class SwingsC2:
             last = past[-1]
             reason = 'rebal_out' if last['date'] == reb_date else 'rebal_out_stale'
             self._trigger_exit(c, p, last['date'], last['c'], reason, now)
-        # New entries.
+        # New entries. Closure gate (2026-12-06, Josh): with
+        # SWINGS_C2_ENTRIES_ENABLED=false the book creates no new
+        # episodes; membership exits above and stop checks keep
+        # running so open episodes resolve on their frozen rules.
+        entries_enabled = bool(getattr(self.cfg, 'swings_c2_entries', True))
         active_symbols = {p['symbol'] for p in self._active(c)}
         created = []
-        for rank_pos, (sym, value) in enumerate(basket, start=1):
+        for rank_pos, (sym, value) in enumerate(
+                basket if entries_enabled else [], start=1):
             if sym in active_symbols:
                 continue
             bars = bars_by_symbol[sym]
@@ -651,12 +656,13 @@ class SwingsC2:
             self._event(c, p, 'episode_created', now, {'date': reb_date})
         state = self.db.get(c, STATE_KEY, {})
         state['last_rebalance_date'] = reb_date
+        state['entries_enabled'] = entries_enabled
         state['last_basket'] = [{'symbol': s, 'rank_value': v} for s, v in basket]
         self.db.put(c, STATE_KEY, state)
         self.db.append(c, KIND, VERSION, 'BASKET', now,
                        {'event': 'rebalance', 'date': reb_date,
                         'eligible': len(eligible), 'basket': [s for s, _ in basket],
-                        'created': created},
+                        'created': created, 'entries_enabled': entries_enabled},
                        key=identity(KIND, 'rebalance', reb_date))
         return basket
 
@@ -856,6 +862,7 @@ class SwingsC2:
                        f"data_gap {counts['data_gap']}",
                        last_rebalance=state.get('last_rebalance_date'),
                        last_session=state.get('last_session_processed'),
+                       entries_enabled=state.get('entries_enabled', True),
                        **counts)
 
     def cycle(self):

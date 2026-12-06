@@ -273,11 +273,26 @@ class Config:
     # premium from the EOD chain archive. Independent of the retired
     # swing-ideas flag above; see compass/swings_c2.py.
     swings_c2: bool = field(default_factory=lambda: env("SWINGS_C2_ENABLED","true")=="true")
+    # C2 new-episode creation gate (closure 2026-12-06, Josh: the
+    # swings books are dropped as DOESN'T WORK). Default ON preserves
+    # the frozen behavior; setting SWINGS_C2_ENTRIES_ENABLED=false
+    # stops new basket episodes at rebalances while stop checks,
+    # membership exits and premium pricing for existing episodes keep
+    # running on their frozen rules until the last one resolves.
+    swings_c2_entries: bool = field(default_factory=lambda: env("SWINGS_C2_ENTRIES_ENABLED","true")=="true")
     # Connors RSI(2) SSC forward premium scorer (2026-11-03, Josh):
     # paper/measurement only — scores the frozen SSC translation from
     # the EOD chain archive in its own short-dated premium cell; see
     # compass/connors_ssc.py.
     connors_ssc: bool = field(default_factory=lambda: env("CONNORS_SSC_ENABLED","true")=="true")
+    # Connors SSC new-episode creation gate (closure 2026-12-06,
+    # Josh: the swings books are dropped as DOESN'T WORK). Default ON
+    # preserves the frozen behavior; setting
+    # CONNORS_SSC_ENTRIES_ENABLED=false suppresses new episode
+    # creation at accepted signals (counted as suppressed in the
+    # session census) while underlying exits and premium pricing for
+    # existing episodes keep running on their frozen rules.
+    connors_ssc_entries: bool = field(default_factory=lambda: env("CONNORS_SSC_ENTRIES_ENABLED","true")=="true")
     # Stock Sweeps forward shadow (2026-11-16, Josh): paper/measurement
     # only — shadow-fires the frozen 23-symbol Stock_Sweeps book on
     # live 15-minute bars as an engine pre-ICT unit, underlying-scored

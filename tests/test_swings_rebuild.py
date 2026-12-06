@@ -291,6 +291,43 @@ def test_c2_rebalance_out_stale_walkback(db):
                if s not in ('WIN1', 'WIN2'))
 
 
+def test_c2_entries_gate_blocks_creation_but_exits_still_run(db):
+    # Closure 2026-12-06: with SWINGS_C2_ENTRIES_ENABLED off, a
+    # rebalance creates no new episodes, but membership exits for
+    # existing episodes still fire on their frozen rules.
+    seed_bars(db, '2026-09-15', skip={('MISS', SESSIONS[R1 - 5])})
+    held1 = good_snapshot(db, 'WIN1', REB1)
+    good_snapshot(db, 'WIN2', REB1)
+    scorer = SwingsC2(db, c2_cfg())
+    scorer.process(at('2026-09-16'))
+    assert set(get_episodes(db)) == {'WIN1', 'WIN2'}
+    # WIN1 has no bar on the next rebalance date: it must still exit
+    # (walk-back close), and the vacated seat must NOT be refilled.
+    seed_bars(db, '2026-09-18', skip={('WIN1', REB2), ('MISS', SESSIONS[R1 - 5])})
+    seed_snapshot(db, 'WIN1', REB2,
+                  [contract(held1, '2026-10-09', 148, 'call', 0.45, 2.50, 2.60)],
+                  closes_for('WIN1')[REB2])
+    closed_scorer = SwingsC2(db, retired_cfg(
+        stocks=tuple(SYMBOLS), swings_c2_entries=False))
+    closed_scorer.process(at('2026-09-21'))
+    eps = get_episodes(db)
+    assert set(eps) == {'WIN1', 'WIN2'}  # no refill episode was created
+    assert eps['WIN1']['status'] == 'closed'
+    assert eps['WIN1']['underlying_exit']['reason'] == 'rebal_out_stale'
+    assert eps['WIN1']['pnl'] == pytest.approx((2.50 - 2.10) * 100 - 1.30)
+    assert eps['WIN2']['status'] == 'open'
+    with db.tx() as c:
+        state = db.get(c, 'swings_c2:state', {})
+        assert state['counts']['created'] == 2
+        assert state['entries_enabled'] is False
+        reb2 = [r['payload'] for r in db.recent(c, 'swing_c2', limit=100)
+                if r['payload'].get('event') == 'rebalance'
+                and r['payload'].get('date') == REB2]
+        assert len(reb2) == 1
+        assert reb2[0]['entries_enabled'] is False
+        assert reb2[0]['created'] == []
+
+
 def test_c2_entry_data_gap_still_completes_underlying(db):
     seed_bars(db, '2026-09-15', skip={('MISS', SESSIONS[R1 - 5])},
               overrides={('WIN2', '2026-09-15'): dict(o=129.0, h=130.0, l=1.0, c=128.0)})

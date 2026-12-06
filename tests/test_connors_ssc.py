@@ -291,6 +291,55 @@ def test_full_lifecycle_gate_gap_and_counts(db):
         assert dip_next['skipped'] >= 1  # second dip day: occupied, counted
 
 
+def entries_off_cfg():
+    return Config(local=True, stocks=tuple(SYMBOLS), watchlist=(),
+                  sector_etfs=(), swing_ideas=False, morning_enabled=False,
+                  discovery=False, connors_ssc_entries=False)
+
+
+def test_entries_gate_suppresses_creation(db):
+    # Closure 2026-12-06: with CONNORS_SSC_ENTRIES_ENABLED off,
+    # accepted signals are counted as suppressed and create nothing.
+    seed_bars(db)
+    seed_entry_snapshots(db)
+    seed_exit_snapshots(db)
+    scorer = ConnorsSSC(db, entries_off_cfg())
+    scorer.process(NOW)
+    assert get_episodes(db) == {}
+    with db.tx() as c:
+        state = db.get(c, 'connors_ssc:state', {})
+        assert state['counts']['created'] == 0
+        assert state['entries_enabled'] is False
+        censuses = [r['payload'] for r in db.recent(c, 'connors_ssc', limit=500)
+                    if r['payload'].get('event') == 'session_census']
+        dip = next(p for p in censuses if p['date'] == POST_DIP)
+        assert dip['signals'] >= 1
+        assert dip['created'] == 0
+        assert dip['suppressed'] >= 1
+
+
+def test_entries_gate_existing_episode_still_exits(db):
+    # Episodes created before the gate flipped keep their frozen
+    # lifecycle: underlying exit stamps and the premium exit prices.
+    seed_bars(db)
+    seed_entry_snapshots(db)
+    seed_exit_snapshots(db)
+    scorer = ConnorsSSC(db, ssc_cfg())
+    scorer.process(at(SESSIONS[DIP_I + 1]))
+    assert len(get_episodes(db)) == len(SYMBOLS)
+    closed_scorer = ConnorsSSC(db, entries_off_cfg())
+    closed_scorer.process(NOW)
+    eps = get_episodes(db)
+    sig = eps['SIG']
+    assert sig['status'] == 'closed' and sig['outcome'] == 'win'
+    assert sig['pnl'] == pytest.approx((2.60 - 2.10) * 100 - 1.30)
+    with db.tx() as c:
+        counts = db.get(c, 'connors_ssc:state', {})['counts']
+        assert counts['created'] == len(SYMBOLS)  # nothing new created
+        state = db.get(c, 'connors_ssc:state', {})
+        assert state['entries_enabled'] is False
+
+
 def test_sample_rule_no_backfill(db):
     seed_bars(db)
     scorer = ConnorsSSC(db, ssc_cfg())

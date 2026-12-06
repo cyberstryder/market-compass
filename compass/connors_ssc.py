@@ -604,7 +604,12 @@ class ConnorsSSC:
         for p in self._active(c):
             active.setdefault(p['symbol'], []).append(p)
         census = {'date': d, 'signals': 0, 'created': 0, 'skipped': 0,
-                  'created_symbols': []}
+                  'suppressed': 0, 'created_symbols': []}
+        # Closure gate (2026-12-06, Josh): with
+        # CONNORS_SSC_ENTRIES_ENABLED=false, accepted signals are
+        # counted as suppressed and create no episode; underlying
+        # exits above keep running on their frozen rules.
+        entries_enabled = bool(getattr(self.cfg, 'connors_ssc_entries', True))
         for sym in self.cfg.watch_symbols:
             bars = daily_series(self.db, c, sym, window)
             if not bars or bars[-1]['date'] != d:
@@ -630,6 +635,9 @@ class ConnorsSSC:
                 census['skipped'] += 1
             elif outcome == 'accepted':
                 census['signals'] += 1
+                if not entries_enabled:
+                    census['suppressed'] += 1
+                    continue
                 trade = next(t for t in trades if t['index'] == idx)
                 self._create_episode(c, sym, trade, now)
                 census['created'] += 1
@@ -639,6 +647,7 @@ class ConnorsSSC:
                        key=identity(KIND, 'census', d))
         st = self.db.get(c, STATE_KEY, {})
         st['last_census'] = census
+        st['entries_enabled'] = entries_enabled
         st['last_session_processed'] = d
         self.db.put(c, STATE_KEY, st)
         return census
@@ -865,6 +874,7 @@ class ConnorsSSC:
                        f"gate_excluded {counts['gate_excluded']}",
                        last_session=state.get('last_session_processed'),
                        eligible=census.get('eligible_count'),
+                       entries_enabled=state.get('entries_enabled', True),
                        **counts)
 
     def cycle(self):
