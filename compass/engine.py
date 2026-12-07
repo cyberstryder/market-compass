@@ -1307,6 +1307,28 @@ class Engine:
         except Exception as e:
             logging.getLogger('uvicorn.error').warning(f"TM GEX refresh failed: {e}")
 
+    def _refresh_best_setups_if_due(self,now):
+        """TraderMatrix Best Setups board refresh + archive capture
+        (2026-12-07), OUTSIDE any tick transaction, mirroring
+        _refresh_tmgex_if_due: attempt time is recorded first so a
+        failing vendor retries on the board cadence, not every tick.
+        boards() otherwise fetches only when a pick check runs, which
+        would leave the tm_best_setups archive — and the trend-day
+        watcher's cache — empty on quiet days; this driver keeps the
+        board's own 15-minute cadence inside its capture window.
+        Evidence only: nothing may gate, rank, block, or alert on the
+        board."""
+        try:
+            with self.db.tx() as c:
+                last_attempt=self.db.get(c,"best_setups:last_attempt",0)
+                due=now-last_attempt>=900
+                if due: self.db.put(c,"best_setups:last_attempt",now)
+            if not due: return
+            from . import best_setups
+            best_setups.refresh(self.db,self.cfg,now)
+        except Exception as e:
+            logging.getLogger('uvicorn.error').warning(f"Best Setups refresh failed: {e}")
+
     def tick(self,now=None):
         now=now or time.time()
         try:
@@ -1319,6 +1341,7 @@ class Engine:
             if not self.db.lease(c,"engine",self.owner,30): return
         self._refresh_intel_if_due(now)
         self._refresh_tmgex_if_due(now)
+        self._refresh_best_setups_if_due(now)
         with self.db.tx() as c:
             self._hold(c)
             if self.cfg.paper_trading:

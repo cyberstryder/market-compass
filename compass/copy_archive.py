@@ -47,6 +47,13 @@ RETENTION = {
     # history that exists, so the R2 copy lands promptly (7d) and
     # archive_prune registers the kind at a permanence horizon.
     'darkpool_print': 7,
+    # TraderMatrix Best Setups board states (compass/best_setups.py,
+    # 2026-12-07): each distinct board per horizon archived once as an
+    # event. Same permanence treatment as darkpool_print — the events
+    # archive is the only board history that exists, so the R2 copy
+    # lands promptly (7d) and archive_prune registers the kind at a
+    # permanence horizon.
+    'tm_best_setups': 7,
     'matrix_raw': 90,
     'vendor_flow': 180,
     'flow': 180,
