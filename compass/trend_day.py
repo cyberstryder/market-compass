@@ -48,6 +48,28 @@ section and its tests. The book is gated by cfg.trend_day_watcher
 registration is frozen and the build is production-verified. First
 eligible trade date is the first RTH session after that arming —
 no backfill, ever.
+
+AMENDMENT 2026-12-07 (Josh's decision, after the first live
+session): the first eligible session produced 41 triggers and 41
+data gaps — zero shadow trades. Diagnosis found two failure
+layers, both in pricing substrate, neither in the detector:
+(1) most of the universe has NO same-day expiry on Mon/Wed
+(Friday-weekly expiry calendars), and watch admission never
+checked — admission now requires a same-day expiry in the
+morning chain_open snapshot (build_watch_with_exclusions; the
+exclusion counts ride the status row so the filter is visible);
+(2) where a contract existed, no <=60s quote existed, because
+this book only ever read quotes passively — open_record now
+uses the funnel's chain-refresh rendezvous (the identical
+chain_refresh_request row Engine.request_chain_refresh writes;
+the pending chain lane serves requests first and the fetch
+seeds quotes for the earliest-expiry nearest-the-money
+contracts) and holds the trigger pending for a bounded wait
+(RENDEZVOUS_WAIT_S) across scan passes. The 60s freshness
+standard is unchanged; a wait that expires records the data
+gap exactly as before. The verdict clock is unaffected: no
+scoreable trade existed before the amendment, and the day's
+data_gap records stay excluded by design.
 """
 import time
 from datetime import datetime
@@ -69,6 +91,18 @@ SLIPPAGE = zp.SLIPPAGE
 STALE_EXIT_AGE = zp.STALE_EXIT_AGE
 FORCE_CLOSE_AFTER_FLATTEN = zp.FORCE_CLOSE_AFTER_FLATTEN
 SCAN_THROTTLE = 20
+
+# Trigger-time quote rendezvous (2026-12-07 amendment): how long a
+# trigger whose contract has no fresh quote stays pending while
+# the chain-refresh rendezvous is served, across scan passes,
+# before it resolves as the same data gap it was before the
+# amendment. Sized to the pending chain lane's service reality:
+# outstanding requests are served first (<=6 fetches per cycle,
+# ~10-30s each under RTH load), so 300s covers several lane
+# cycles while keeping the entry near the trigger. The wait is
+# also capped at the session flatten — a quote arriving after
+# 15:45 ET prices nothing.
+RENDEZVOUS_WAIT_S = 300
 
 # Frozen-at-registration verdict bar (design-independent: the read
 # mechanics live here; the detector design does not change them).
@@ -122,12 +156,111 @@ def _nearest_contract(db, c, underlying, option_type, expiry, spot):
     return best[1] if best else None
 
 
+def _request_chain_refresh(db, c, symbol, now, expires_at):
+    """Write the chain-refresh rendezvous row — the identical row
+    Engine.request_chain_refresh writes for the funnel's audits
+    (compass/engine.py): the pending chain lane serves outstanding
+    requests first, and _chain_one deletes the row when its fetch
+    lands, seeding quotes for the earliest-expiry
+    nearest-the-money contracts (providers.select_contracts) —
+    the class of contract this book selects. One row per symbol
+    by key; the row never outlives the wait it serves."""
+    db.put(c, "chain_refresh_request:" + symbol, {
+        "symbol": symbol, "priority": 100, "at": now,
+        "reason": "trend_day_trigger_quote",
+        "chain_age_seconds": None,
+        "expires_at": expires_at})
+
+
+def _rendezvous_served(db, c, wkey, now):
+    """A fresh quote exists for a trigger that was waiting on the
+    rendezvous: clear the wait marker and return the stamp the
+    record carries. None when the trigger never waited."""
+    try:
+        wait = db.get(c, wkey)
+    except Exception:
+        return None
+    if not isinstance(wait, dict):
+        return None
+    since = _num(wait.get("since"))
+    try:
+        db.delete(c, wkey)
+    except Exception:
+        pass
+    if since is None:
+        return {"requested": True, "served": True}
+    return {"requested": True, "served": True, "since": since,
+            "waited_s": round(now - since, 1)}
+
+
+def _quote_rendezvous(db, c, now, wkey, underlying, symbol, trigger):
+    """Bounded wait for a trigger whose contract exists but has no
+    fresh quote (2026-12-07 amendment, layer 2). Returns an info
+    dict: {'waiting': True} holds the trigger pending — no record
+    is written this pass and later scan passes re-enter
+    open_record (evaluate_symbol re-derives the same first
+    trigger deterministically); {'waiting': False} means the
+    wait expired and the caller records the data gap exactly as
+    it did before the amendment. The 60s freshness standard is
+    not loosened anywhere in this path — the quote that
+    eventually prices the record passes the same _fresh_quote
+    check as any other. Every state access is guarded: a
+    rendezvous failure degrades to the pre-amendment behaviour
+    (an immediate data gap), never an exception."""
+    try:
+        wait = db.get(c, wkey)
+    except Exception:
+        wait = None
+    first_seen = (_num(wait.get("since"))
+                  if isinstance(wait, dict) else None)
+    flatten_at = flatten_at_for(now)
+    if first_seen is None:
+        if flatten_at and now >= flatten_at:
+            return {"waiting": False, "requested": False}
+        try:
+            db.put(c, wkey, {"since": now, "symbol": symbol,
+                             "trigger_ts": trigger.get("trigger_ts")})
+            _request_chain_refresh(
+                db, c, underlying, now,
+                min(now + RENDEZVOUS_WAIT_S,
+                    flatten_at or now + RENDEZVOUS_WAIT_S))
+        except Exception:
+            return {"waiting": False, "requested": False}
+        return {"waiting": True, "requested": True, "since": now}
+    deadline = first_seen + RENDEZVOUS_WAIT_S
+    if flatten_at:
+        deadline = min(deadline, flatten_at)
+    if now < deadline:
+        # Still inside the bounded wait. The lane deletes the
+        # request row when a fetch lands; if it landed without
+        # seeding this contract's quote, re-assert the request
+        # so the wait keeps being served.
+        try:
+            if not db.get(c, "chain_refresh_request:" + underlying):
+                _request_chain_refresh(db, c, underlying, now, deadline)
+        except Exception:
+            pass
+        return {"waiting": True, "requested": True,
+                "since": first_seen}
+    try:
+        db.delete(c, wkey)
+    except Exception:
+        pass
+    return {"waiting": False, "requested": True, "served": False,
+            "since": first_seen,
+            "waited_s": round(now - first_seen, 1)}
+
+
 def open_record(db, c, cfg, now, underlying, trigger):
     """Open the shadow record for one trigger. `trigger` is the
     detector's output dict (rule, direction, trigger_ts, spot,
-    evidence). A trigger with no chain contract or no fresh quote is
-    recorded as a data gap from birth — counted, never dropped.
-    Returns the record key, or None when a record already exists."""
+    evidence). A trigger with no chain contract is recorded as a
+    data gap from birth — counted, never dropped. A trigger whose
+    contract has no fresh quote is first held pending the
+    chain-refresh rendezvous (2026-12-07 amendment) and becomes
+    the same born-gap record only when the bounded wait expires.
+    Returns the record key, or None when a record already exists
+    or the trigger is held pending the rendezvous."""
     date = _day(now)
     key = "%s%s-%s" % (PREFIX, date, underlying)
     if db.get(c, key):
@@ -139,6 +272,19 @@ def open_record(db, c, cfg, now, underlying, trigger):
                 if spot else None)
     symbol = (contract or {}).get("symbol")
     q = zp._fresh_quote(db, c, symbol, now, max_age=60) if symbol else None
+    rendezvous = None
+    if symbol:
+        wkey = "trend_day:quote_wait:%s-%s" % (date, underlying)
+        if q is not None:
+            rendezvous = _rendezvous_served(db, c, wkey, now)
+        else:
+            rendezvous = _quote_rendezvous(db, c, now, wkey, underlying,
+                                           symbol, trigger)
+            if rendezvous.get("waiting"):
+                # Trigger held pending the rendezvous: no record
+                # yet. detect_and_open re-derives this trigger on
+                # the next scan pass and re-enters here.
+                return None
     entry = round(_num(q.get("ask")) + SLIPPAGE, 2) if q else None
     rec = {
         "id": key, "kind": "trend_day_shadow",
@@ -162,6 +308,11 @@ def open_record(db, c, cfg, now, underlying, trigger):
         "fee": FEE, "flatten_at": flatten_at_for(now),
         "session_date": date,
         "entry_quote": odte_book.quote_evidence(q, now) if q else None,
+        # Rendezvous stamp (2026-12-07 amendment): present only
+        # when the trigger waited on the chain-refresh rendezvous
+        # — served (priced after the wait) or expired (the data
+        # gap below is the rendezvous timeout, recorded as such).
+        "rendezvous": rendezvous,
         "status": "open" if entry is not None else "closed",
         # Flatten ruler = primary outcome (status/pnl fields).
         # Bracket ruler = brk_* outcome, maintained in update().
@@ -558,10 +709,11 @@ def status(db, c, cfg, now):
         "today": ({"date": today,
                    "watch": last.get("watch") or [],
                    "watch_count": len(last.get("watch") or []),
+                   "watch_exclusions": last.get("watch_exclusions") or {},
                    "triggers": last.get("triggers") or []}
                   if last.get("date") == today else
                   {"date": today, "watch": [], "watch_count": 0,
-                   "triggers": []}),
+                   "watch_exclusions": {}, "triggers": []}),
         "totals": card["totals"],
         "flatten_ruler": card["flatten_ruler"],
         "bracket_ruler": card["bracket_ruler"],
@@ -591,15 +743,26 @@ def scan(db, c, cfg, now=None):
     closed = update(db, c, now)
     opened = 0
     watch = []
+    exclusions = {}
     try:
         hours = _session(_day(now))
     except Exception:
         hours = None
     if hours and hours[0] + 900 <= now < hours[1]:
         try:
-            opened, watch = detect_and_open(db, c, cfg, now)
+            opened, watch, exclusions = detect_and_open(db, c, cfg, now)
         except Exception:
-            opened, watch = 0, []
+            opened, watch, exclusions = 0, [], {}
+    if not exclusions:
+        # Surface the day's filter tally on every pass, not only
+        # the passes that ran detection (the readout reads the
+        # status row, and the tally is part of today's picture).
+        try:
+            cached = db.get(c, "trend_day:watch:" + _day(now))
+            if isinstance(cached, dict):
+                exclusions = cached.get("exclusions") or {}
+        except Exception:
+            pass
     triggers_today = []
     try:
         for key, t in db.prefix(c, PREFIX).items():
@@ -609,6 +772,7 @@ def scan(db, c, cfg, now=None):
         pass
     db.put(c, "trend_day:status", {
         "at": now, "date": _day(now), "enabled": True, "watch": watch,
+        "watch_exclusions": exclusions,
         "triggers": sorted(x for x in triggers_today if x)})
     return {"ran": True, "opened": opened, "closed": closed}
 
@@ -616,6 +780,13 @@ def scan(db, c, cfg, now=None):
 # ============================================================ DETECTOR ==
 # FROZEN 2026-12-06 (registration:
 # files/trend-day-watcher-registration-2026-12-05.md). Do not tune.
+# AMENDED 2026-12-07 at Josh's direction (registration amendment,
+# same file): (1) watch admission is gated on a same-day expiry
+# existing in the morning chain_open snapshot — the frozen paths
+# below evaluate unchanged on the names that pass; (2) trigger
+# pricing uses the chain-refresh rendezvous with a bounded wait
+# (see RENDEZVOUS_WAIT_S / _quote_rendezvous in the recording
+# section). Trigger rules, thresholds, and rulers are untouched.
 # The design was revised pre-freeze at Josh's direction: first to
 # this early-catch two-stage form, then the CROWDING watch path was
 # added after the 2026-12-05 forensic dig of our own stored data —
@@ -624,7 +795,10 @@ def scan(db, c, cfg, now=None):
 # image) was the only stored source that separated the faders
 # before the open.
 #
-# WATCH (built once per day, from 09:45 ET): a name enters today's
+# WATCH (built once per day, from 09:45 ET): since the 2026-12-07
+# amendment, a name is a candidate only if the morning chain_open
+# snapshot lists an expiry dated today for it (the book prices a
+# contract expiring today or nothing). A candidate enters today's
 # watch set on ANY of — gap >= 0.75% vs prior close (either
 # direction); a >= 3% move in the prior session; presence on
 # today's TraderMatrix Best Setups board (the state-row cache the
@@ -829,15 +1003,77 @@ def crowding_admits(payload, gap_pct):
     return None
 
 
-def build_watch(db, c, cfg, now):
-    """Today's watch set: {symbol: [reasons]}. Built from data Compass
-    already holds — today's gap vs prior close and the prior session's
-    move from stored bars, the TM board from its cache row, and the
-    crowding screen over the morning chain_open snapshot."""
+def _chain_open_snapshots(db, c, today, now):
+    """All of today's chain_open payloads as {symbol: payload}, in
+    one paged pass — the bulk form of _chain_open_snapshot's read
+    pattern. The expiry filter needs every name's listed
+    expiries, and the per-symbol export done 162 times inside
+    the watch build is the same read at 162x the round trips.
+    Any failure degrades to whatever was collected (a name with
+    no collected payload is excluded as no_chain_snapshot, the
+    conservative side)."""
+    out = {}
+    try:
+        after = 0
+        while True:
+            rows = db.export_events(c, "chain_open",
+                                    since=now - 3 * 86400,
+                                    after_id=after, limit=500)
+            if not rows:
+                break
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                after = r.get("id") or after
+                payload = r.get("payload")
+                if isinstance(payload, dict) \
+                        and (payload.get("date") or "") == today:
+                    sym = r.get("symbol") or payload.get("symbol")
+                    if sym:
+                        out[str(sym)] = payload
+            if len(rows) < 500:
+                break
+    except Exception:
+        pass
+    return out
+
+
+def _listed_expiries(payload):
+    """The expiry dates a chain_open payload lists contracts for."""
+    if not isinstance(payload, dict):
+        return set()
+    return {str(o.get("expiry")) for o in payload.get("contracts") or []
+            if isinstance(o, dict) and o.get("expiry")}
+
+
+def build_watch_with_exclusions(db, c, cfg, now):
+    """Today's watch set plus the expiry filter's exclusion tally:
+    ({symbol: [reasons]}, {"no_chain_snapshot": n,
+    "no_same_day_expiry": n}).
+
+    EXPIRY FILTER (2026-12-07 amendment, layer 1): admission
+    first requires the name to list an option expiry dated THIS
+    session in the morning chain_open snapshot — the book prices
+    a contract expiring today or it prices nothing, and on
+    Mon/Wed most of the universe carries Friday-weekly (or
+    sparser) calendars only. A name with no snapshot on record
+    is excluded too (no evidence of a same-day expiry); both
+    exclusions are counted by reason so the record shows the
+    filter working. All other admission paths are unchanged and
+    evaluate exactly as before, on the names that pass."""
     today = _day(now)
     tm = _tm_board_tickers(db, c)
+    snapshots = _chain_open_snapshots(db, c, today, now)
     watch = {}
+    exclusions = {"no_chain_snapshot": 0, "no_same_day_expiry": 0}
     for symbol in universe_symbols(cfg):
+        snap = snapshots.get(symbol)
+        if snap is None:
+            exclusions["no_chain_snapshot"] += 1
+            continue
+        if today not in _listed_expiries(snap):
+            exclusions["no_same_day_expiry"] += 1
+            continue
         reasons = []
         if symbol in tm:
             reasons.append("tm_best_setups")
@@ -859,11 +1095,19 @@ def build_watch(db, c, cfg, now):
                         >= WATCH_PRIOR_MOVE_PCT:
                     reasons.append("prior_mover")
         if gap_pct is not None and abs(gap_pct) >= CROWD_GAP_PCT:
-            snap = _chain_open_snapshot(db, c, symbol, today, now)
-            if snap is not None and crowding_admits(snap, gap_pct):
+            if crowding_admits(snap, gap_pct):
                 reasons.append("crowded")
         if reasons:
             watch[symbol] = reasons
+    return watch, exclusions
+
+
+def build_watch(db, c, cfg, now):
+    """Today's watch set: {symbol: [reasons]}. Built from data Compass
+    already holds — today's gap vs prior close and the prior session's
+    move from stored bars, the TM board from its cache row, and the
+    crowding screen over the morning chain_open snapshot."""
+    watch, _exclusions = build_watch_with_exclusions(db, c, cfg, now)
     return watch
 
 
@@ -972,16 +1216,19 @@ def evaluate_symbol(today_bars, prior_bars):
 def detect_and_open(db, c, cfg, now):
     """Build (or reuse) today's watch set and open a shadow record
     for each watched name whose first trigger has completed. Returns
-    (opened, watch_names). The watch set is cached per session date —
-    it is a 09:45 snapshot by design."""
+    (opened, watch_names, exclusions). The watch set is cached per
+    session date — it is a 09:45 snapshot by design; the expiry
+    filter's exclusion tally is cached with it."""
     today = _day(now)
     cache_key = "trend_day:watch:" + today
     cached = db.get(c, cache_key)
     if isinstance(cached, dict) and cached.get("watch") is not None:
         watch = cached["watch"]
+        exclusions = cached.get("exclusions") or {}
     else:
-        watch = build_watch(db, c, cfg, now)
-        db.put(c, cache_key, {"watch": watch, "built_at": now})
+        watch, exclusions = build_watch_with_exclusions(db, c, cfg, now)
+        db.put(c, cache_key, {"watch": watch, "built_at": now,
+                              "exclusions": exclusions})
     opened = 0
     for symbol in sorted(watch):
         key = "%s%s-%s" % (PREFIX, today, symbol)
@@ -1006,7 +1253,7 @@ def detect_and_open(db, c, cfg, now):
                 db, c, symbol, today, now, by_day, past)
         if open_record(db, c, cfg, now, symbol, trigger):
             opened += 1
-    return opened, sorted(watch)
+    return opened, sorted(watch), exclusions
 
 
 def _crowd_evidence(db, c, symbol, today, now, by_day, past):
