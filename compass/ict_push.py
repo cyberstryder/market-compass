@@ -464,10 +464,17 @@ def deliver_one(db, client, url, now=None, max_attempts=MAX_ATTEMPTS,
     status = 'failed'
     try:
         _ptype = job['payload'].get('type')
-        formatter = (format_exit_message if _ptype == 'exit'
-                     else format_refusal_message
-                     if _ptype == 'send_refusal'
-                     else format_message)
+        if _ptype == 'predictive_zones':
+            # Predictive Zones shadow book cards (2026-12-06):
+            # display-copy TRACKING cards on this channel, rendered
+            # by the book's own formatter.
+            from .predictive_zones import format_card as _pz_format
+            formatter = _pz_format
+        else:
+            formatter = (format_exit_message if _ptype == 'exit'
+                         else format_refusal_message
+                         if _ptype == 'send_refusal'
+                         else format_message)
         resp = client.post(url, params={'wait': 'true'}, json=formatter(job['payload']))
         if 200 <= resp.status_code < 300:
             status = 'delivered'

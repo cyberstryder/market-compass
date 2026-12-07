@@ -2108,6 +2108,43 @@ def _tracking_iv_spread(db, c, now):
             "recent": recent}
 
 
+def _tracking_predictive_zones(db, c, now):
+    """Predictive Zones shadow book (2026-12-06): Josh's own method
+    (Zero-Lag Predictive Zones Section 7 triggers on 15-min bars,
+    MES/MNQ/MGC, all sessions) scored on three parallel exit arms —
+    Arm C, his fill-based management, is the headline. Measurement
+    only — no orders, no sends. Degrades to an unavailable block,
+    never an error."""
+    try:
+        from . import predictive_zones
+        from .config import Config
+        st = predictive_zones.status(db, c, Config(), now)
+        recent = predictive_zones.scorecard(db, c).get("recent")
+        row = db.get(c, "predictive_zones:status", {}) or {}
+    except Exception:
+        return {"available": False}
+    # `enabled` comes from the engine-written status row, not this
+    # process's Config: PREDICTIVE_ZONES_ENABLED is set on the
+    # engine service only, so the dashboard's own Config reads False
+    # even while the book is armed and scanning. A fresh row is the
+    # engine's attestation; absent/stale rows never claim enabled.
+    enabled = predictive_zones.enabled_from_status_row(row, now)
+    return {"available": True, "enabled": enabled,
+            "last_eval_at": st.get("last_eval_at"),
+            "first_armed_date": st.get("first_armed_date"),
+            "symbols": st.get("symbols"),
+            "totals": st.get("totals"),
+            "arms": st.get("arms"),
+            "headline_arm": st.get("headline_arm"),
+            "by_module": st.get("by_module"),
+            "confluence": st.get("confluence"),
+            "early_quit": st.get("early_quit"),
+            "discord_delivery": st.get("discord_delivery"),
+            "verdict": st.get("verdict"),
+            "early_flag": st.get("early_flag"),
+            "recent": recent}
+
+
 def _tracking_trend_day(db, c, now):
     """Trend-Day Watcher shadow book (2026-12-05): triggers on the
     162-name list scored on the ±50% bracket and 15:45 ET flatten
@@ -2275,6 +2312,7 @@ def tracking(db, c, now):
                     ("scanner", _tracking_scanner),
                     ("trend_day", _tracking_trend_day),
                     ("iv_spread", _tracking_iv_spread),
+                    ("predictive_zones", _tracking_predictive_zones),
                     ("iceberg", _tracking_iceberg)):
         try:
             out[key] = fn(db, c, now)

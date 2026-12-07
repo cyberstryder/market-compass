@@ -1083,6 +1083,10 @@ class Engine:
         if getattr(self.cfg, 'iv_spread_shadow', False):
             from .iv_spread import scan as iv_spread_scan
             iv_spread_summary = self._pre_ict_unit('iv_spread',now,lambda c: iv_spread_scan(self.db,c,self.cfg,now))
+        predictive_zones_summary = None
+        if getattr(self.cfg, 'predictive_zones', False):
+            from .predictive_zones import scan as predictive_zones_scan
+            predictive_zones_summary = self._pre_ict_unit('predictive_zones',now,lambda c: predictive_zones_scan(self.db,c,self.cfg,now))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan
