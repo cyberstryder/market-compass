@@ -1087,6 +1087,10 @@ class Engine:
         if getattr(self.cfg, 'predictive_zones', False):
             from .predictive_zones import scan as predictive_zones_scan
             predictive_zones_summary = self._pre_ict_unit('predictive_zones',now,lambda c: predictive_zones_scan(self.db,c,self.cfg,now))
+        session_breakout_summary = None
+        if getattr(self.cfg, 'session_breakout', False):
+            from .session_breakout import scan as session_breakout_scan
+            session_breakout_summary = self._pre_ict_unit('session_breakout',now,lambda c: session_breakout_scan(self.db,c,self.cfg,now))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan

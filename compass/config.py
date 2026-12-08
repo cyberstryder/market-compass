@@ -115,6 +115,13 @@ class Config:
     # OFF — it arms only when its registration is frozen and the
     # build is production-verified. Tracking only, never sends.
     predictive_zones: bool = field(default_factory=lambda: env("PREDICTIVE_ZONES_ENABLED","false")=="true")
+    # Session Breakout shadow book (2026-12-07): two frozen forward
+    # families (A evening-range break, B prior-day-range break) on
+    # MES/MNQ/MGC/MCL overnight sessions, control exit headline +
+    # Arm C comparison. Default OFF — it arms only when its
+    # registration is frozen and the build is production-verified.
+    # Tracking only, never sends.
+    session_breakout: bool = field(default_factory=lambda: env("SESSION_BREAKOUT_ENABLED","false")=="true")
     alpaca_option_stream: bool = field(default_factory=lambda: env("ALPACA_OPTION_STREAM_ENABLED","false")=="true")
     flow_pulse_webhook: str = field(default_factory=lambda: env("DISCORD_FLOW_PULSE_WEBHOOK_URL",""))
     ict_push_enabled: bool = field(default_factory=lambda: env("ICT_PUSH_ENABLED","false")=="true")
