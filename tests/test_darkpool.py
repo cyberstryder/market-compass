@@ -80,44 +80,48 @@ class _FakeDB:
         return self._store.get(key, default)
 
 
+def _agg_store(now, total=4000000, net=2000000, prints=25, age=3600):
+    return {"darkpool:latest": {
+        "status": "ok", "at": now - 100,
+        "aggregates": {"SPY": {
+            "symbol": "SPY", "aggregate": True, "ts": now - age,
+            "print_count": prints, "total_notional": total,
+            "net_notional": net}}}}
+
+
 def test_confirmation_same_direction():
     now = 1791000000
-    store = {"darkpool:latest": {
-        "status": "ok", "at": now - 100,
-        "prints": [
-            {"symbol": "SPY", "direction": "bullish",
-             "notional": 2000000, "ts": now - 3600},
-            {"symbol": "SPY", "direction": "bearish",
-             "notional": 3000000, "ts": now - 3600},
-        ]}}
-    db = _FakeDB(store)
+    db = _FakeDB(_agg_store(now))
     out = confirmation_for("SPY", "bullish", db, None, now)
     assert out["confirmed"] is True
-    assert out["strong"] is True
-    assert out["print_count"] == 1  # only the bullish one matches direction
-    assert out["notional"] == 2000000
+    assert out["strong"] is True  # net is half of total
+    assert out["print_count"] == 25
+    assert out["notional"] == 4000000
+    assert out["net_notional"] == 2000000
+
+
+def test_confirmation_opposite_lean_does_not_confirm():
+    now = 1791000000
+    db = _FakeDB(_agg_store(now, net=-2000000))
+    out = confirmation_for("SPY", "bullish", db, None, now)
+    assert out["confirmed"] is False
+    out = confirmation_for("SPY", "bearish", db, None, now)
+    assert out["confirmed"] is True
 
 
 def test_confirmation_below_min_notional():
     now = 1791000000
-    store = {"darkpool:latest": {
-        "status": "ok", "at": now - 100,
-        "prints": [{"symbol": "SPY", "direction": "bullish",
-                    "notional": MIN_NOTIONAL - 1, "ts": now - 3600}]}}
-    db = _FakeDB(store)
+    db = _FakeDB(_agg_store(now, total=MIN_NOTIONAL - 1, net=100))
     out = confirmation_for("SPY", "bullish", db, None, now)
     assert out["confirmed"] is False
 
 
 def test_confirmation_stale():
     now = 1791000000
-    store = {"darkpool:latest": {
-        "status": "ok", "at": now - 100000,
-        "prints": [{"symbol": "SPY", "direction": "bullish",
-                    "notional": 5000000, "ts": now - 100000}]}}
-    db = _FakeDB(store)
+    db = _FakeDB(_agg_store(now, age=100000))
     out = confirmation_for("SPY", "bullish", db, None, now)
     assert out["confirmed"] is False  # outside 24h window
+    assert out["reason"] == "stale"
 
 
 def test_confirmation_no_data():
@@ -127,7 +131,8 @@ def test_confirmation_no_data():
     assert out["reason"] == "no_data"
 
 
-def test_confirmation_direction_agnostic_counts_weak():
+def test_confirmation_legacy_prints_still_read():
+    # A pre-aggregate-era latest row (tape prints) degrades gracefully.
     now = 1791000000
     store = {"darkpool:latest": {
         "status": "ok", "at": now - 100,
@@ -139,7 +144,9 @@ def test_confirmation_direction_agnostic_counts_weak():
     assert out["strong"] is False
 
 
-# --- append-only print archive (2026-12-06) ---
+# --- append-only archive (2026-12-06 prints; 2026-12-10 aggregates) ---
+
+import json
 
 import pytest
 from types import SimpleNamespace
@@ -158,41 +165,50 @@ def store_db(tmp_path):
     db.engine.dispose()
 
 
-def _prints():
-    raws = [
-        {"symbol": "SPY", "side": "buy", "notional": 1500000, "shares": 2500,
-         "price": 600.0, "timestamp": ANOW - 60},
-        {"symbol": "QQQ", "side": "sell", "notional": 900000, "shares": 1800,
-         "price": 500.0, "timestamp": ANOW - 30},
+def _snapshots():
+    base = {"aggregate": True, "window_days": 1, "day": "2026-12-10",
+            "truncated": False, "ts": ANOW}
+    return [
+        dict(base, symbol="SPY", print_count=120, total_notional=900000000.0,
+             net_notional=120000000.0, accumulation_notional=510000000.0,
+             distribution_notional=390000000.0, largest_print=4000000.0),
+        dict(base, symbol="QQQ", print_count=80, total_notional=500000000.0,
+             net_notional=-60000000.0, accumulation_notional=220000000.0,
+             distribution_notional=280000000.0, largest_print=3000000.0),
     ]
-    return [_normalize_print(r) for r in raws]
 
 
 def test_archive_prints_writes_events(store_db):
     with store_db.tx() as c:
-        n = dp.archive_prints(store_db, c, _prints(), ANOW, 'get_dark_pool_flow')
+        n = dp.archive_prints(store_db, c, _snapshots(), ANOW, 'get_dark_pool')
     assert n == 2
     with store_db.tx() as c:
         rows = store_db.recent(c, 'darkpool_print')
     assert len(rows) == 2
     by_symbol = {r['symbol']: r for r in rows}
     spy = by_symbol['SPY']
-    assert spy['ts'] == ANOW - 60
-    assert spy['payload']['direction'] == 'bullish'
-    assert spy['payload']['notional'] == 1500000.0
-    assert spy['payload']['tool'] == 'get_dark_pool_flow'
+    assert spy['payload']['aggregate'] is True
+    assert spy['payload']['print_count'] == 120
+    assert spy['payload']['net_notional'] == 120000000.0
+    assert spy['payload']['tool'] == 'get_dark_pool'
     assert spy['payload']['scan_at'] == ANOW
-    assert by_symbol['QQQ']['payload']['direction'] == 'bearish'
+    assert by_symbol['QQQ']['payload']['net_notional'] == -60000000.0
 
 
 def test_archive_prints_dedupes_reserved_prints(store_db):
     with store_db.tx() as c:
-        assert dp.archive_prints(store_db, c, _prints(), ANOW, 't') == 2
-    # The MCP tool re-serves the same recent window next scan: no dupes.
+        assert dp.archive_prints(store_db, c, _snapshots(), ANOW, 't') == 2
+    # The MCP tool re-serves the same window next scan: no dupes.
     with store_db.tx() as c:
-        assert dp.archive_prints(store_db, c, _prints(), ANOW + 300, 't') == 0
+        assert dp.archive_prints(store_db, c, _snapshots(), ANOW + 300, 't') == 0
+    # A changed summary is a new fact and lands.
+    changed = _snapshots()
+    changed[0] = dict(changed[0], print_count=121,
+                      total_notional=905000000.0, net_notional=125000000.0)
     with store_db.tx() as c:
-        assert len(store_db.recent(c, 'darkpool_print')) == 2
+        assert dp.archive_prints(store_db, c, changed, ANOW + 600, 't') == 1
+    with store_db.tx() as c:
+        assert len(store_db.recent(c, 'darkpool_print')) == 3
 
 
 def test_archive_prints_failure_returns_none(store_db, monkeypatch):
@@ -200,51 +216,122 @@ def test_archive_prints_failure_returns_none(store_db, monkeypatch):
         raise RuntimeError('db down')
     monkeypatch.setattr(Store, 'append', boom)
     with store_db.tx() as c:
-        assert dp.archive_prints(store_db, c, _prints(), ANOW, 't') is None
+        assert dp.archive_prints(store_db, c, _snapshots(), ANOW, 't') is None
 
 
-def _scan_ready(store_db, monkeypatch, payload):
+def _agg_result(symbol, print_count=120, total=900000000.0, net=120000000.0,
+                failed=False):
+    payload = {"ticker": symbol, "windowDays": 1,
+               "summary": {"printCount": print_count,
+                           "totalNotional": total,
+                           "netNotional": net,
+                           "accumulationNotional": (total + net) / 2,
+                           "distributionNotional": (total - net) / 2,
+                           "largestPrint": 4000000.0},
+               "totalPrints": print_count, "truncated": False,
+               "failed": failed}
+    return {"content": [{"type": "text", "text": json.dumps(payload)}]}
+
+
+def _scan_ready(store_db, monkeypatch, results):
     with store_db.tx() as c:
-        store_db.put(c, 'darkpool:tool_name', 'get_dark_pool_flow')
-    monkeypatch.setattr(dp, 'call_tool', lambda *a, **k: payload)
+        store_db.put(c, 'darkpool:tool_name', 'get_dark_pool')
+    monkeypatch.setattr(
+        dp, 'call_tool',
+        lambda key, name, arguments=None, **k: results[arguments["symbol"]])
     # Store.health opens its own transaction; called from inside the scan
     # test's outer tx it deadlocks sqlite's file lock (on production
     # Postgres the sibling tx writes a different row and is fine). Stub
     # it, the same pattern as test_project_import_lifecycle.
     monkeypatch.setattr(store_db, 'health', lambda *a, **k: None)
-    return SimpleNamespace(darkpool=True, matrix='test-key')
+    return SimpleNamespace(darkpool=True, matrix='test-key',
+                           watch_symbols=('SPY', 'QQQ'))
 
 
-def test_scan_archives_prints(store_db, monkeypatch):
-    payload = {"prints": [
-        {"symbol": "SPY", "side": "buy", "notional": 1500000, "shares": 2500,
-         "price": 600.0, "timestamp": ANOW - 60},
-        {"symbol": "QQQ", "side": "sell", "notional": 900000, "shares": 1800,
-         "price": 500.0, "timestamp": ANOW - 30}]}
-    cfg = _scan_ready(store_db, monkeypatch, payload)
+def test_scan_archives_snapshots(store_db, monkeypatch):
+    results = {"SPY": _agg_result("SPY"), "QQQ": _agg_result("QQQ", net=-5e7)}
+    cfg = _scan_ready(store_db, monkeypatch, results)
     with store_db.tx() as c:
         out = dp.scan(store_db, c, cfg, ANOW)
-    assert out['ran'] is True and out['prints'] == 2 and out['archived'] == 2
+    assert out['ran'] is True and out['polled'] == 2 and out['archived'] == 2
     with store_db.tx() as c:
-        assert store_db.get(c, 'darkpool:latest')['status'] == 'ok'
+        latest = store_db.get(c, 'darkpool:latest')
+        assert latest['status'] == 'ok'
+        assert latest['aggregates']['SPY']['print_count'] == 120
+        assert latest['print_count'] == 240
         assert len(store_db.recent(c, 'darkpool_print')) == 2
+    # Second scan over an unchanged window archives nothing new.
+    with store_db.tx() as c:
+        out = dp.scan(store_db, c, cfg, ANOW + 300)
+    assert out['archived'] == 0
+
+
+def test_scan_failed_vendor_read_is_unavailable_not_zero(store_db, monkeypatch):
+    results = {"SPY": _agg_result("SPY", failed=True),
+               "QQQ": _agg_result("QQQ", failed=True)}
+    cfg = _scan_ready(store_db, monkeypatch, results)
+    with store_db.tx() as c:
+        out = dp.scan(store_db, c, cfg, ANOW)
+    assert out['polled'] == 0 and sorted(out['failed']) == ['QQQ', 'SPY']
+    with store_db.tx() as c:
+        latest = store_db.get(c, 'darkpool:latest')
+        assert latest['status'] == 'unavailable'
+        assert len(store_db.recent(c, 'darkpool_print')) == 0
 
 
 def test_scan_archive_failure_does_not_fail_scan(store_db, monkeypatch):
-    payload = {"prints": [
-        {"symbol": "SPY", "side": "buy", "notional": 1500000, "shares": 2500,
-         "price": 600.0, "timestamp": ANOW - 60}]}
-    cfg = _scan_ready(store_db, monkeypatch, payload)
+    results = {"SPY": _agg_result("SPY"), "QQQ": _agg_result("QQQ")}
+    cfg = _scan_ready(store_db, monkeypatch, results)
 
     def boom(*a, **k):
         raise RuntimeError('archive exploded')
     monkeypatch.setattr(dp, 'archive_prints', boom)
     with store_db.tx() as c:
         out = dp.scan(store_db, c, cfg, ANOW)
-    assert out['ran'] is True and out['prints'] == 1 and out['archived'] is None
+    assert out['ran'] is True and out['polled'] == 2 and out['archived'] is None
     with store_db.tx() as c:
         latest = store_db.get(c, 'darkpool:latest')
-    assert latest['status'] == 'ok' and latest['print_count'] == 1
+    assert latest['status'] == 'ok' and latest['print_count'] == 240
+
+
+def test_call_tool_raises_on_is_error(monkeypatch):
+    import httpx
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"result": {"isError": True, "content": [
+                {"type": "text",
+                 "text": "MCP error -32602: Required at symbol"}]}}
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, *a, **k):
+            return _Resp()
+
+    monkeypatch.setattr(httpx, 'Client', _Client)
+    with pytest.raises(RuntimeError, match='Required at symbol'):
+        dp.call_tool('k', 'get_dark_pool', {})
+
+
+def test_extract_aggregate():
+    agg = dp._extract_aggregate(_agg_result("SPY"))
+    assert agg['ticker'] == 'SPY'
+    assert agg['summary']['print_count'] == 120
+    assert agg['failed'] is False
+    assert dp._extract_aggregate({"content": [{"type": "text",
+                                               "text": "not json"}]}) is None
+    assert dp._extract_aggregate(None) is None
 
 
 def test_capture_kinds_registered_in_archive_policies():
