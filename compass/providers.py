@@ -27,6 +27,7 @@ from .feed_loop import FeedLoop
 from .universe import focus_symbols, data_symbols
 from .research import collect as collect_research
 from .vendor_schedule import matrix_target, matrix_health
+from .gamma_convert import INDEX_TO_FUTURES
 from .vendor_freshness import progress, log_observation
 from .stock_stream import consume as consume_stocks, StockStreamError
 
@@ -1099,6 +1100,8 @@ class Collectors:
                     levels={"status":"error","levels":None,"reason":"levels computation failed"}
                 self.db.put(c,"gamma_levels:"+symbol,{"symbol":symbol,"source":"tradermatrix",
                     "source_ts":result["source_ts"],"received":received,**levels})
+                if symbol in INDEX_TO_FUTURES:
+                    self._store_futures_gamma(c,symbol,result,flip,levels,received)
             log_observation('matrix:'+symbol,result,received)
         now=time.time()
         with self.db.tx() as c:
@@ -1107,6 +1110,51 @@ class Collectors:
         self.db.health('tradermatrix','available' if ready else 'partial',
             'Core matrices: '+', '.join(r['symbol']+' cache='+r['context']['cache_status']+' live='+r['status'] for r in core)+
             '; flow refreshes independently. Shared request spacing remains 2.6s.',poll_ts=now,core=core)
+
+    def _store_futures_gamma(self,c,index_symbol,result,flip,levels,received):
+        """Derive gamma_flip/gamma_levels rows for the future tracking a
+        cash index (SPX->ES, NDX->NQ) by shifting the index levels by the
+        live futures-minus-index basis from our own bars. TraderMatrix
+        sells no futures GEX (NQ/MNQ/MES error out; its "ES" matrix is an
+        unrelated ~$70 equity), so without this derivation the futures
+        gamma rows never land and the chart stays dark. Best-effort: any
+        failure leaves this cycle's index rows as the only writes."""
+        try:
+            from .gamma_convert import (convert_flip,convert_levels,
+                MAX_BASIS_FRACTION,MAX_BAR_AGE_SECONDS)
+            from .ict_common import ict_bars
+            fut_symbol,alias=INDEX_TO_FUTURES[index_symbol]
+            index_spot=result.get("spot")
+            if not index_spot:
+                return
+            bars=ict_bars(self.db,c,alias,limit=5)
+            if not bars:
+                return
+            last=bars[-1]
+            futures_spot,bar_ts=last.get("c"),last.get("ts")
+            if not futures_spot or not bar_ts:
+                return
+            if abs(received-bar_ts)>MAX_BAR_AGE_SECONDS:
+                return
+            basis=futures_spot-index_spot
+            if abs(basis)>MAX_BASIS_FRACTION*index_spot:
+                return
+            label={"converted_from":index_symbol,"basis":round(basis,4),
+                "futures_alias":alias,
+                "conversion":"cash-index gamma levels shifted by the live futures-minus-index basis (own Databento bars)"}
+            if isinstance(flip,dict) and flip.get("status")=="ok":
+                self.db.put(c,"gamma_flip:"+fut_symbol,
+                    {"symbol":fut_symbol,"source":"tradermatrix",
+                     "source_ts":result["source_ts"],"received":received,
+                     **convert_flip(flip,basis,futures_spot),**label,
+                     "evidence_only":"regime context; never an entry trigger"})
+            if isinstance(levels,dict) and levels.get("status")=="ok":
+                self.db.put(c,"gamma_levels:"+fut_symbol,
+                    {"symbol":fut_symbol,"source":"tradermatrix",
+                     "source_ts":result["source_ts"],"received":received,
+                     **convert_levels(levels,basis,futures_spot),**label})
+        except Exception:
+            pass
 
 
 def select_contracts(contracts,reference,limit):

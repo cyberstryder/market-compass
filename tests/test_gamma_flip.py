@@ -74,7 +74,7 @@ def test_flip_unsorted_input():
     assert out["flip"] == pytest.approx(101.6667, abs=1e-3)
 
 
-def test_futures_gex_symbols_join_matrix_rotation(tmp_path):
+def test_index_gex_symbols_join_matrix_rotation(tmp_path):
     from compass.config import Config
     from compass.store import Store
     from compass.vendor_schedule import matrix_target
@@ -91,7 +91,9 @@ def test_futures_gex_symbols_join_matrix_rotation(tmp_path):
                 assert symbol is not None
                 seen.add(symbol)
                 db.put(c, 'matrix_job:' + symbol, dict(attempted_at=now + i * 61))
-        # NQ/ES are polled for futures GEX even though they are not watchlist names.
-        assert {'NQ', 'ES'} <= seen
+        # SPX/NDX are polled as the futures-gamma source (TM publishes no
+        # futures GEX) even though they are not watchlist names.
+        assert {'SPX', 'NDX'} <= seen
+        assert not ({'NQ', 'ES'} & seen)
     finally:
         db.engine.dispose()

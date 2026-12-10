@@ -3058,34 +3058,39 @@ a{color:#888}</style></head><body>
         with db.tx() as c:
             return scanner_snapshot(db,c,cfg,time.time())
 
+    def _bar_rows(c,symbol,limit):
+        """Recent bar rows for a symbol, resolving a bare futures alias
+        to its dated-contract key exactly as /api/bars does."""
+        rows=db.recent(c,"bar",symbol,limit=limit)
+        if not rows and "@" not in symbol:
+            # Futures bars are keyed by the DATED contract the
+            # Databento writer resolves (e.g. "MESZ6@<iid>"), never
+            # the continuous alias. Resolve exactly the way the ICT
+            # detectors do (ict_common.resolve_bar_key over the
+            # bar_window keys), then fall back to an events range
+            # scan for any "<alias>@<iid>" keys. (The first version
+            # of this used a parameterized LIKE, whose generic plan
+            # ignored the (kind, symbol, ts) index and died on the
+            # statement timeout in production, 2026-10-22.)
+            from .ict_common import resolve_bar_key
+            variant=resolve_bar_key(db,c,symbol)
+            if variant and variant!=symbol:
+                rows=db.recent(c,"bar",variant,limit=limit)
+            if not rows:
+                from sqlalchemy import text as sql_text
+                found=c.execute(sql_text(
+                    _bars_fallback_stmt(c.dialect.name)),
+                    {"lo":symbol+"@","hi":symbol+"@\uffff",
+                     "since":time.time()-14*86400}).scalar()
+                if found:
+                    rows=db.recent(c,"bar",found,limit=limit)
+        return rows
+
     @app.get("/api/bars")
     def get_bars(symbol:str,limit:int=120):
         limit=min(max(limit,1),1000)
         with db.tx() as c:
-            rows=db.recent(c,"bar",symbol,limit=limit)
-            if not rows and "@" not in symbol:
-                # Futures bars are keyed by the DATED contract the
-                # Databento writer resolves (e.g. "MESZ6@<iid>"), never
-                # the continuous alias. Resolve exactly the way the ICT
-                # detectors do (ict_common.resolve_bar_key over the
-                # bar_window keys), then fall back to an events range
-                # scan for any "<alias>@<iid>" keys. (The first version
-                # of this used a parameterized LIKE, whose generic plan
-                # ignored the (kind, symbol, ts) index and died on the
-                # statement timeout in production, 2026-10-22.)
-                from .ict_common import resolve_bar_key
-                variant=resolve_bar_key(db,c,symbol)
-                if variant and variant!=symbol:
-                    rows=db.recent(c,"bar",variant,limit=limit)
-                if not rows:
-                    from sqlalchemy import text as sql_text
-                    found=c.execute(sql_text(
-                        _bars_fallback_stmt(c.dialect.name)),
-                        {"lo":symbol+"@","hi":symbol+"@\uffff",
-                         "since":time.time()-14*86400}).scalar()
-                    if found:
-                        rows=db.recent(c,"bar",found,limit=limit)
-            return rows
+            return _bar_rows(c,symbol,limit)
 
     @app.get("/api/chart-markers")
     def get_chart_markers(symbol:str,limit:int=200):
@@ -3129,6 +3134,38 @@ a{color:#888}</style></head><body>
                             'direction':str(p.get('direction') or '').lower(),
                             'entry':p.get('entry'),'stop':p.get('stop'),
                             'target':p.get('target')})
+            # Window + scale guard: the chart draws the newest 600 bars,
+            # so markers older than that window (e.g. a detector that
+            # last fired weeks ago, when the future traded thousands of
+            # points away) can only render as a misleading stack clamped
+            # to the chart's left edge, and a marker stamped on the wrong
+            # instrument's scale is wrong at any age. Historical signal
+            # rows are NOT rewritten; the endpoint simply serves only
+            # markers that belong on the chart the caller is drawing.
+            # With no bars stored there is no window to judge against
+            # and markers pass through unfiltered.
+            bars=_bar_rows(c,symbol,600)
+            if bars:
+                start=min(r.get('ts') or 0 for r in bars)
+                lows,highs=[],[]
+                for r in bars:
+                    p=r.get('payload') or {}
+                    if p.get('l'): lows.append(p['l'])
+                    if p.get('h'): highs.append(p['h'])
+                band=None
+                if lows and highs:
+                    band=(min(lows)*0.90,max(highs)*1.10)
+                def _in_window(m):
+                    if m['ts']<start:
+                        return False
+                    if band is None or m.get('entry') is None:
+                        return True
+                    try:
+                        entry=float(m['entry'])
+                    except (TypeError,ValueError):
+                        return False
+                    return band[0]<=entry<=band[1]
+                out=[m for m in out if _in_window(m)]
         out=[m for m in out if m['ts']]
         out.sort(key=lambda m:m['ts'],reverse=True)
         return out[:max(1,min(limit,500))]
