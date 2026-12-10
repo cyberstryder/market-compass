@@ -3119,7 +3119,7 @@ a{color:#888}</style></head><body>
             for kind,label in kinds.items():
                 for row in db.recent(c,kind,symbol,limit=60):
                     p=row.get('payload') or {}
-                    out.append({'ts':row.get('ts'),'label':label,
+                    out.append({'ts':row.get('ts'),'label':label,'id':row.get('id'),
                                 'direction':str(p.get('direction') or '').lower(),
                                 'entry':p.get('entry'),'stop':p.get('stop'),
                                 'target':p.get('target')})
@@ -3130,7 +3130,7 @@ a{color:#888}</style></head><body>
                 label=scalp_labels.get(p.get('detector'))
                 if not label:
                     continue
-                out.append({'ts':row.get('ts'),'label':label,
+                out.append({'ts':row.get('ts'),'label':label,'id':row.get('id'),
                             'direction':str(p.get('direction') or '').lower(),
                             'entry':p.get('entry'),'stop':p.get('stop'),
                             'target':p.get('target')})
@@ -3169,6 +3169,36 @@ a{color:#888}</style></head><body>
         out=[m for m in out if m['ts']]
         out.sort(key=lambda m:m['ts'],reverse=True)
         return out[:max(1,min(limit,500))]
+
+    @app.get("/api/alert-detail")
+    def get_alert_detail(id:int):
+        """One stored alert/signal record + the drawing its detector
+        published (alert charts, 2026-12-10). Read-only; session-gated
+        like /api/bars. The drawing is copied from the record's own
+        payload by compass/alert_chart — never recomputed. Sweep
+        lifecycle rows resolve their episode record (whose signal block
+        was frozen at creation) for the opening-range band. A record
+        with no drawable geometry returns drawing=null plus the plain
+        reason, so the chart can say so instead of inventing lines."""
+        from .alert_chart import drawing_for,no_drawing_reason
+        from .store import stock_sweeps_episodes,futures_sweep_episodes
+        with db.tx() as c:
+            row=c.execute(select(events).where(events.c.id==id)).mappings().first()
+            if row is None:
+                raise HTTPException(404,'Unknown alert')
+            row=dict(row)
+            episode=None
+            if row['kind'] in ('stock_sweeps','futures_sweep'):
+                table=(stock_sweeps_episodes if row['kind']=='stock_sweeps'
+                       else futures_sweep_episodes)
+                episode_id=(row.get('payload') or {}).get('episode_id')
+                if episode_id:
+                    episode=c.execute(select(table.c.payload).where(
+                        table.c.id==episode_id)).scalars().first()
+        drawing=drawing_for(row,episode=episode)
+        return {'id':row['id'],'kind':row['kind'],'source':row['source'],
+                'symbol':row['symbol'],'ts':row['ts'],'drawing':drawing,
+                'reason':None if drawing else no_drawing_reason(row)}
 
     @app.get("/api/events")
     def get_events(kind:str="alert",limit:int=100):

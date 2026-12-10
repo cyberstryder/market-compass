@@ -267,7 +267,7 @@ def outbox_status(db, c, now):
         'note': 'Original Morning and Smoothers remain official senders. Their Compass mirrors go to research.'}
 
 
-async def dispatch(client, db, webhook, row, route=None):
+async def dispatch(client, db, webhook, row, route=None, cfg=None):
     p = row['payload']
     if p.get('publication'):
         body={'content':alert_ownership.format_message(row),'username':'Market Compass','allowed_mentions':{'parse':[]}}
@@ -282,6 +282,22 @@ async def dispatch(client, db, webhook, row, route=None):
         body = {'content': message_for(row, gamma_context=gamma_line),
             'username': 'Market Compass · ' + alert_identity(row)['label'].title(),
             'allowed_mentions': {'parse': []}}
+    # Alert charts (2026-12-10): a covered alert (its stored record
+    # carries drawable geometry) gets ONE appended line — the deep link
+    # to the chart drawing of that record. Nothing else in the body is
+    # altered; uncovered alerts send exactly as before. The append is
+    # rebuilt from the row on every attempt, so a retried delivery can
+    # never stack duplicate links.
+    try:
+        from . import alert_chart
+        link = alert_chart.link_line(row, cfg)
+    except Exception:
+        link = ''
+    if link and isinstance(body.get('content'), str) and '/chart?' not in body['content']:
+        content = body['content']
+        if len(content) + len(link) > 2000:
+            content = content[:2000 - len(link)]
+        body = {**body, 'content': content + link}
     try:
         response = await client.post(confirmed_url(webhook), json=body)
     except httpx.ConnectError as e:
@@ -543,7 +559,7 @@ class DeliveryWorker:
         canonical=bool(row['payload'].get('publication'))
         trade_id=(row['payload'].get('publication') or {}).get('trade_id')
         try:
-            await dispatch(client, self.db, url, row, route)
+            await dispatch(client, self.db, url, row, route, cfg=self.cfg)
             self.route_health[route] = 'delivered'
         except asyncio.CancelledError:
             raise

@@ -1,7 +1,14 @@
 'use strict';
-/* Compass Chart (prototype): live Compass bars with the levels the system
- * trades on — GEX call/put walls, concentration, and the gamma flip —
- * drawn as price lines. Data: /api/bars, /api/gamma-levels, /api/gamma-flip.
+/* Compass Chart: live Compass bars with the levels the system trades
+ * on — GEX call/put walls, concentration, and the gamma flip — drawn
+ * as price lines. Data: /api/bars, /api/gamma-levels, /api/gamma-flip.
+ *
+ * Alert charts (2026-12-10): /chart?symbol=<sym>&alert=<event id>
+ * opens the drawing ONE alert's detector published, read from the
+ * stored record via /api/alert-detail — never recomputed. The drawing
+ * layer is a registry of per-family packs (futures/ICT, sweeps, 0DTE,
+ * weeklies): each pack owns its bar window, focus span, line styling
+ * and panel. The family comes from the alert record, not the URL.
  * Chart library: TradingView Lightweight Charts (vendored, Apache-2.0).
  * Times are rendered in America/Chicago wall-clock by shifting each
  * timestamp by the CT UTC offset (Lightweight Charts axes are UTC). */
@@ -47,9 +54,27 @@ function ctClock(epochSec) {
   }).format(new Date(epochSec * 1000));
 }
 
+function ctStamp(epochSec) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  }).format(new Date(epochSec * 1000)) + ' CT';
+}
+
 function num(v) {
   var n = typeof v === 'number' ? v : parseFloat(v);
   return isFinite(n) && n > 0 ? n : null;
+}
+
+function fmtPx(v) {
+  var n = num(v);
+  return n === null ? '' : (Math.round(n * 100) / 100).toFixed(2);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (ch) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+  });
 }
 
 /* /api/bars rows: [{ts, payload:{o,h,l,c,v}}], newest first. */
@@ -78,6 +103,7 @@ var container = document.getElementById('chart');
 var statusEl = document.getElementById('status');
 var legendEl = document.getElementById('legend');
 var symbolsEl = document.getElementById('symbols');
+var panelEl = document.getElementById('alertPanel');
 
 var chart = LightweightCharts.createChart(container, {
   layout: { background: { color: '#0f141a' }, textColor: '#c9d4e0' },
@@ -98,10 +124,111 @@ var current = SYMBOLS[0];
 var priceLines = [];
 var lastBarTime = 0;
 var barCount = 0;
+var firstBarTime = 0;
+var lastBarShifted = 0;
+var barLimitWanted = 600;
+
+/* ---------------- alert drawing state ---------------- */
+
+var alertLines = [];
+var alertBands = [];
+var alertMarkers = [];
+var detectorMarkers = [];
+var markerRows = [];
+var currentAlertId = null;
+var currentDrawing = null;
+var pendingFocus = null;
+
+/* Per-family drawing packs: bar pull size + focus span around the
+ * alert anchor. The drawing itself (lines/bands/points/panel) is
+ * normalized server-side from the stored record; the pack decides
+ * how the page frames it. */
+var PACKS = {
+  futures: { title: 'Futures / ICT', barLimit: 600, before: 3 * 3600, after: 3 * 3600 },
+  sweeps: { title: 'Sweeps', barLimit: 600, before: 5 * 3600, after: 5 * 3600 },
+  odte: { title: '0DTE / intraday', barLimit: 600, before: 5 * 3600, after: 5 * 3600 },
+  weeklies: { title: 'Weeklies', barLimit: 1000, before: 4 * 86400, after: 2 * 86400 },
+  generic: { title: 'Alert', barLimit: 600, before: 3 * 3600, after: 3 * 3600 }
+};
+
+var ROLE_STYLE = {
+  entry: { color: '#f0b90b', style: 'solid' },
+  stop: { color: '#e5534b', style: 'solid' },
+  target: { color: '#2ebd85', style: 'solid' },
+  exit: { color: '#b083f0', style: 'dashed' },
+  level: { color: '#7cc7ff', style: 'dotted' },
+  vwap: { color: '#d29922', style: 'dashed' },
+  strike: { color: '#8b98a5', style: 'dotted' },
+  breakeven: { color: '#e6c229', style: 'dashed' }
+};
+
+function lineStyle(name) {
+  return name === 'dashed' ? LightweightCharts.LineStyle.Dashed
+    : name === 'dotted' ? LightweightCharts.LineStyle.Dotted
+    : LightweightCharts.LineStyle.Solid;
+}
+
+/* Shaded band between two prices (zone / opening range), drawn with
+ * a Lightweight Charts series primitive. Spans from the band's own
+ * start time (shifted) to the right edge when a start is known. */
+function BandRenderer(source) { this._source = source; }
+BandRenderer.prototype.draw = function (target) {
+  var src = this._source;
+  target.useBitmapCoordinateSpace(function (scope) {
+    if (!src._chart || !src._series) return;
+    var yTop = src._series.priceToCoordinate(src._hi);
+    var yBottom = src._series.priceToCoordinate(src._lo);
+    if (yTop === null || yBottom === null) return;
+    var x1 = 0, x2 = scope.mediaSize.width;
+    if (src._from !== null && src._from !== undefined) {
+      var c1 = src._chart.timeScale().timeToCoordinate(src._from);
+      if (c1 === null) return;
+      x1 = c1;
+    }
+    var ctx = scope.context;
+    ctx.fillStyle = src._color;
+    ctx.fillRect(x1 * scope.horizontalPixelRatio, yTop * scope.verticalPixelRatio,
+      (x2 - x1) * scope.horizontalPixelRatio,
+      (yBottom - yTop) * scope.verticalPixelRatio);
+  });
+};
+function BandPaneView(source) {
+  this._source = source;
+  this._renderer = new BandRenderer(source);
+}
+BandPaneView.prototype.update = function () {};
+BandPaneView.prototype.renderer = function () { return this._renderer; };
+BandPaneView.prototype.zOrder = function () { return 'bottom'; };
+
+function BandPrimitive(hi, lo, color, fromShifted) {
+  this._hi = hi; this._lo = lo; this._color = color; this._from = fromShifted;
+  this._chart = null; this._series = null; this.requestUpdate = null;
+  this._view = new BandPaneView(this);
+}
+BandPrimitive.prototype.attached = function (param) {
+  this._chart = param.chart; this._series = param.series;
+  this.requestUpdate = param.requestUpdate;
+};
+BandPrimitive.prototype.detached = function () {
+  this._chart = null; this._series = null;
+};
+BandPrimitive.prototype.paneViews = function () { return [this._view]; };
+BandPrimitive.prototype.updateAllViews = function () { this._view.update(); };
 
 function clearPriceLines() {
   priceLines.forEach(function (pl) { series.removePriceLine(pl); });
   priceLines = [];
+}
+
+function clearAlertDrawing() {
+  alertLines.forEach(function (pl) { series.removePriceLine(pl); });
+  alertLines = [];
+  alertBands.forEach(function (b) { series.detachPrimitive(b); });
+  alertBands = [];
+  alertMarkers = [];
+  currentDrawing = null;
+  pendingFocus = null;
+  renderMarkers();
 }
 
 function addLine(price, color, style, title) {
@@ -113,6 +240,146 @@ function addLine(price, color, style, title) {
   priceLines.push(pl);
   return pl;
 }
+
+function addAlertLine(line) {
+  var price = num(line.price);
+  if (!price) return;
+  var st = ROLE_STYLE[line.role] || ROLE_STYLE.level;
+  var pl = series.createPriceLine({
+    price: price, color: st.color, lineWidth: 1,
+    lineStyle: lineStyle(st.style), axisLabelVisible: true,
+    title: line.label || line.role
+  });
+  alertLines.push(pl);
+}
+
+function focusOnDrawing(d) {
+  var pack = PACKS[d.family] || PACKS.generic;
+  var anchor = num(d.anchor_ts);
+  if (!anchor || !firstBarTime) { pendingFocus = d; return; }
+  var from = anchor - pack.before + tzOffsetSeconds(anchor - pack.before);
+  var to = anchor + pack.after + tzOffsetSeconds(anchor + pack.after);
+  from = Math.max(from, firstBarTime);
+  to = Math.min(to, lastBarShifted);
+  if (to - from < 300) { chart.timeScale().fitContent(); return; }
+  chart.timeScale().setVisibleRange({ from: from, to: to });
+}
+
+function renderPanel(d, resp) {
+  if (!d) {
+    panelEl.hidden = false;
+    panelEl.innerHTML = '<div class="alert-panel-head"><b>Alert #' +
+      esc(resp && resp.id) + '</b></div><div class="alert-panel-note">' +
+      esc((resp && resp.reason) || 'This alert has no drawing.') + '</div>';
+    return;
+  }
+  var pack = PACKS[d.family] || PACKS.generic;
+  var dir = d.direction ? ' · ' + esc(d.direction.toUpperCase()) : '';
+  var fields = (d.panel || []).map(function (f) {
+    var v = typeof f.value === 'number' ? fmtPx(f.value) || String(f.value) : String(f.value);
+    return '<span><b>' + esc(f.label) + '</b> ' + esc(v) + '</span>';
+  }).join('');
+  var gaps = (d.gaps || []).map(function (g) {
+    return '<div class="alert-panel-note">' + esc(g) + '</div>';
+  }).join('');
+  panelEl.hidden = false;
+  panelEl.innerHTML =
+    '<div class="alert-panel-head"><b>' + esc(d.method) + '</b>' + dir +
+    ' · ' + esc(pack.title) + ' · ' + esc(ctStamp(d.anchor_ts)) +
+    '<span class="alert-panel-nav">' +
+    '<button type="button" id="alertPrev">← Prev alert</button>' +
+    '<button type="button" id="alertNext">Next alert →</button></span></div>' +
+    (fields ? '<div class="alert-panel-fields">' + fields + '</div>' : '') + gaps;
+  document.getElementById('alertPrev').addEventListener('click', function () { stepAlert(-1); });
+  document.getElementById('alertNext').addEventListener('click', function () { stepAlert(1); });
+}
+
+function applyDrawing(d) {
+  clearAlertDrawing();
+  currentDrawing = d;
+  var pack = PACKS[d.family] || PACKS.generic;
+  barLimitWanted = pack.barLimit;
+  (d.lines || []).forEach(addAlertLine);
+  (d.bands || []).forEach(function (band) {
+    var hi = num(band.hi), lo = num(band.lo);
+    if (hi === null || lo === null) return;
+    var from = band.from_ts ? band.from_ts + tzOffsetSeconds(band.from_ts) : null;
+    var prim = new BandPrimitive(hi, lo, 'rgba(124,199,255,0.13)', from);
+    series.attachPrimitive(prim);
+    alertBands.push(prim);
+    addAlertLine({ role: 'level', label: (band.label || 'Zone') + ' hi', price: hi });
+    addAlertLine({ role: 'level', label: (band.label || 'Zone') + ' lo', price: lo });
+  });
+  var markers = [];
+  var anchor = num(d.anchor_ts);
+  if (anchor) {
+    var isLong = d.direction === 'long';
+    markers.push({
+      time: anchor + tzOffsetSeconds(anchor),
+      position: isLong ? 'belowBar' : 'aboveBar',
+      shape: isLong ? 'arrowUp' : 'arrowDown',
+      color: '#f0b90b', text: d.method
+    });
+  }
+  (d.points || []).forEach(function (pt) {
+    var ts = num(pt.ts), px = num(pt.price);
+    if (!ts || !px) return;
+    markers.push({
+      time: ts + tzOffsetSeconds(ts), position: 'inBar', shape: 'circle',
+      color: '#7cc7ff', text: pt.label + ' ' + fmtPx(px)
+    });
+  });
+  alertMarkers = markers;
+  renderMarkers();
+  renderPanel(d, null);
+  if (barCount) focusOnDrawing(d); else pendingFocus = d;
+}
+
+function loadAlertDetail(id) {
+  fetchJSON('/api/alert-detail?id=' + encodeURIComponent(id))
+    .then(function (resp) {
+      currentAlertId = resp.id;
+      var d = resp.drawing;
+      if (!d) { clearAlertDrawing(); renderPanel(null, resp); return; }
+      var entry = resolveCustomSymbol(d.symbol);
+      if (entry && entry.key !== current.key) {
+        pendingDrawing = d;
+        selectSymbol(entry);
+      } else {
+        applyDrawing(d);
+      }
+      try {
+        history.replaceState(null, '', '/chart?symbol=' +
+          encodeURIComponent(d.symbol) + '&alert=' + encodeURIComponent(resp.id));
+      } catch (e) { /* history is cosmetic here */ }
+    })
+    .catch(function (err) {
+      panelEl.hidden = false;
+      panelEl.innerHTML = '<div class="alert-panel-note">Alert detail failed to load (' +
+        esc(err.message) + ')</div>';
+    });
+}
+
+var pendingDrawing = null;
+
+function stepAlert(delta) {
+  var ids = markerRows.filter(function (m) { return m.id != null; })
+    .sort(function (a, b) { return a.ts - b.ts; });
+  if (!ids.length) return;
+  var idx = -1;
+  for (var i = 0; i < ids.length; i++) {
+    if (ids[i].id === currentAlertId) { idx = i; break; }
+  }
+  var next;
+  if (idx === -1) {
+    next = delta > 0 ? ids[0] : ids[ids.length - 1];
+  } else {
+    next = ids[idx + delta];
+  }
+  if (next) loadAlertDetail(next.id);
+}
+
+/* ---------------- levels (gamma) ---------------- */
 
 function loadLevels() {
   if (!current.lvl) {
@@ -142,6 +409,8 @@ function loadLevels() {
   });
 }
 
+/* ---------------- bars + markers ---------------- */
+
 function applyBars(bars, initial) {
   if (!bars.length) {
     if (initial) {
@@ -161,13 +430,20 @@ function applyBars(bars, initial) {
   var last = bars[bars.length - 1];
   lastBarTime = last.time;
   firstBarRawTs = bars[0].rawTs;
+  firstBarTime = bars[0].time;
+  lastBarShifted = last.time;
   barCount = bars.length;
   statusEl.textContent = current.label + ' · ' + barCount + ' bars · last ' +
     ctClock(last.rawTs) + ' CT · poll 10s';
+  if (pendingFocus) {
+    var d = pendingFocus;
+    pendingFocus = null;
+    focusOnDrawing(d);
+  }
 }
 
 function loadBars(initial) {
-  fetchJSON('/api/bars?symbol=' + encodeURIComponent(current.key) + '&limit=600')
+  fetchJSON('/api/bars?symbol=' + encodeURIComponent(current.key) + '&limit=' + barLimitWanted)
     .then(function (rows) { applyBars(normalizeBars(rows), initial); })
     .catch(function (err) {
       statusEl.textContent = current.label + ': bars failed to load (' + err.message + ')';
@@ -176,15 +452,23 @@ function loadBars(initial) {
 
 var firstBarRawTs = 0;
 
+function renderMarkers() {
+  var all = detectorMarkers.concat(alertMarkers);
+  all.sort(function (a, b) { return a.time - b.time; });
+  series.setMarkers(all);
+}
+
 /* Detector markers: engine signal events for the current symbol
  * (scalp fades for stocks, ICT detectors for futures), refreshed on
  * the same 10s poll as the bars — a marker lands within seconds of
- * the detector firing, the same record the alerts use. */
+ * the detector firing, the same record the alerts use. Rows carry
+ * their event id so the panel can step between alerts. */
 function loadMarkers() {
   fetchJSON('/api/chart-markers?symbol=' + encodeURIComponent(current.key) + '&limit=200')
     .then(function (rows) {
+      markerRows = rows || [];
       var markers = [];
-      (rows || []).forEach(function (m) {
+      markerRows.forEach(function (m) {
         var ts = num(m && m.ts);
         if (!ts || (firstBarRawTs && ts < firstBarRawTs)) return;
         var isLong = m.direction === 'long';
@@ -200,7 +484,8 @@ function loadMarkers() {
         });
       });
       markers.sort(function (a, b) { return a.time - b.time; });
-      series.setMarkers(markers);
+      detectorMarkers = markers;
+      renderMarkers();
     })
     .catch(function () { /* markers are additive; keep the chart as-is */ });
 }
@@ -208,16 +493,30 @@ function loadMarkers() {
 function selectSymbol(entry) {
   current = entry;
   lastBarTime = 0; barCount = 0; firstBarRawTs = 0;
+  firstBarTime = 0; lastBarShifted = 0;
+  barLimitWanted = 600;
   clearPriceLines();
+  clearAlertDrawing();
+  panelEl.hidden = true;
+  currentAlertId = null;
   series.setData([]);
-  series.setMarkers([]);
+  detectorMarkers = [];
+  renderMarkers();
   Array.prototype.forEach.call(symbolsEl.children, function (btn) {
     btn.classList.toggle('active', btn.dataset.key === entry.key);
   });
   statusEl.textContent = entry.label + ': loading…';
+  if (pendingDrawing) {
+    barLimitWanted = (PACKS[pendingDrawing.family] || PACKS.generic).barLimit;
+  }
   loadBars(true);
   loadLevels();
   loadMarkers();
+  if (pendingDrawing) {
+    var d = pendingDrawing;
+    pendingDrawing = null;
+    applyDrawing(d);
+  }
 }
 
 SYMBOLS.forEach(function (entry) {
@@ -286,6 +585,14 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-selectSymbol(current);
+/* Boot: a deep link (?symbol=&alert=) selects the alert's symbol and
+ * loads its drawing; a bare ?symbol= just opens that symbol. */
+var bootParams = new URLSearchParams(location.search);
+var bootSymbol = bootParams.get('symbol');
+var bootAlert = bootParams.get('alert');
+var bootEntry = bootSymbol ? resolveCustomSymbol(bootSymbol) : null;
+selectSymbol(bootEntry || current);
+if (bootAlert) loadAlertDetail(bootAlert);
+
 setInterval(function () { loadBars(false); loadMarkers(); }, 10000);
 setInterval(loadLevels, 60000);

@@ -63,7 +63,7 @@ import httpx
 from sqlalchemy import select, update
 
 from .market import NY, day, number
-from .store import identity
+from .store import identity, events
 from .store import stock_sweeps_episodes as episodes
 from .store import stock_sweeps_push_outbox
 
@@ -563,6 +563,18 @@ def _side_label(side):
     return 'LONG (CALL side)' if side == 1 else 'SHORT (PUT side)'
 
 
+def _chart_line(payload):
+    """Alert-chart deep link line for a queued payload, or None.
+
+    The event id was resolved at queue time (_annotate_chart); the
+    link is the ONLY content this adds to a message (2026-12-10)."""
+    eid = payload.get('chart_event_id')
+    if not eid:
+        return None
+    from .alert_chart import chart_url
+    return 'Chart: ' + chart_url(None, payload.get('symbol', ''), eid)
+
+
 def format_entry_message(payload):
     lines = [
         '🧪 **STOCK SWEEPS SHADOW** — shadow forward test · display only',
@@ -577,6 +589,9 @@ def format_entry_message(payload):
             _fmt_num(payload.get('buffer'))),
         '_Shadow measurement only — not a bookable trade; nothing was booked or sent anywhere._',
     ]
+    link = _chart_line(payload)
+    if link:
+        lines.append(link)
     return {'content': '\n'.join(lines)[:1900],
             'username': 'Stock Sweeps Shadow',
             'allowed_mentions': {'parse': []}}
@@ -592,6 +607,9 @@ def format_tp1_message(payload):
             _fmt_num(payload.get('stop'))),
         '_Shadow measurement only — not a bookable trade; nothing was booked or sent anywhere._',
     ]
+    link = _chart_line(payload)
+    if link:
+        lines.append(link)
     return {'content': '\n'.join(lines)[:1900],
             'username': 'Stock Sweeps Shadow',
             'allowed_mentions': {'parse': []}}
@@ -626,6 +644,9 @@ def format_close_message(payload):
         lines.append('Premium leg: measurement pending')
     lines.append('_Shadow measurement only — not a bookable trade; '
                  'nothing was booked or sent anywhere._')
+    link = _chart_line(payload)
+    if link:
+        lines.append(link)
     return {'content': '\n'.join(lines)[:1900],
             'username': 'Stock Sweeps Shadow',
             'allowed_mentions': {'parse': []}}
@@ -856,6 +877,24 @@ def _alert_payloads_for_event(p, ev, bar):
     return []
 
 
+def _annotate_chart(db, c, payloads, p):
+    """Attach the episode_created event id to alert payloads so the
+    Discord formatters can append the alert-chart deep link (display
+    only — scoring and the episode record are untouched; a lookup
+    failure simply leaves the payloads unannotated)."""
+    try:
+        key = identity(KIND, p.get('id', ''), 'episode_created',
+                       (p.get('signal') or {}).get('date'))
+        eid = c.execute(select(events.c.id).where(
+            events.c.key == key)).scalar_one_or_none()
+        if eid:
+            for payload in payloads:
+                payload['chart_event_id'] = eid
+    except Exception:
+        pass
+    return payloads
+
+
 def _apply_event(db, c, sym, ev, bar, now, sample, open_eps, alerts_out):
     """Book one machine event: episode create/update + lifecycle
     event + alert payloads (queued by the caller on this same
@@ -864,7 +903,8 @@ def _apply_event(db, c, sym, ev, bar, now, sample, open_eps, alerts_out):
         p, created = _open_episode(db, c, sym, ev, bar, now, sample)
         open_eps[sym] = p
         if created:
-            alerts_out.extend(_alert_payloads_for_event(p, ev, bar))
+            alerts_out.extend(_annotate_chart(
+                db, c, _alert_payloads_for_event(p, ev, bar), p))
         return p
     p = open_eps.get(sym)
     if p is None:
@@ -885,7 +925,8 @@ def _apply_event(db, c, sym, ev, bar, now, sample, open_eps, alerts_out):
                {'date': ev['date'], 'fill': ev['fill'],
                 'leg_gross': ev['leg_gross']})
         _save(db, c, p, now)
-        alerts_out.extend(_alert_payloads_for_event(p, ev, bar))
+        alerts_out.extend(_annotate_chart(
+            db, c, _alert_payloads_for_event(p, ev, bar), p))
         return p
     if ev['type'] == 'close':
         p['legs']['tp1']['gross'] = ev['tp1_gross']
@@ -905,7 +946,8 @@ def _apply_event(db, c, sym, ev, bar, now, sample, open_eps, alerts_out):
                {'date': ev['exit_date'], 'reason': ev['reason'],
                 'net': ev['net']})
         _save(db, c, p, now)
-        alerts_out.extend(_alert_payloads_for_event(p, ev, bar))
+        alerts_out.extend(_annotate_chart(
+            db, c, _alert_payloads_for_event(p, ev, bar), p))
         if open_eps.get(sym) is p:
             del open_eps[sym]
         return p

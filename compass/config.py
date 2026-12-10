@@ -65,6 +65,12 @@ class Config:
         for key in ('spy_morning', 'options_0dte', 'intraday', 'magnets', 'options_ideas',
                     'smoothers', 'futures', 'research')})
     discord_fallback: bool = field(default_factory=lambda: env('DISCORD_SHARED_FALLBACK', 'true') == 'true')
+    # Public origin of the dashboard, used for links out of the app
+    # (alert-chart deep links appended to Discord alerts, 2026-12-10).
+    # PUBLIC_BASE_URL wins; Railway injects RAILWAY_PUBLIC_DOMAIN on the
+    # web service; the production domain is the fallback so the links
+    # never silently vanish because an env var moved.
+    public_base_url: str = field(default_factory=lambda: env("PUBLIC_BASE_URL") or ("https://" + env("RAILWAY_PUBLIC_DOMAIN") if env("RAILWAY_PUBLIC_DOMAIN") else "https://marketcompass.up.railway.app"))
     spy_morning_brief: bool = field(default_factory=lambda: env("SPY_MORNING_BRIEF_ENABLED", "false") == "true")
     spy_chart_discord: bool = field(default_factory=lambda: env("SPY_CHART_DISCORD_ENABLED", "true") == "true")
     spy_timeframes_enabled: bool = field(default_factory=lambda: env("SPY_TIMEFRAMES_ENABLED", "false") == "true")
