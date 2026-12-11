@@ -13,9 +13,12 @@ This test rebuilds that geometry at 1/60th scale on the isolated CI
 Postgres (3M quote rows over three weeks, ~200 symbols, production
 index shape) and proves the three claims the fix rests on:
 
-- the pre-fix slice count, under a tight statement_timeout, is
-  canceled — and EXPLAIN ANALYZE shows its scan physically visiting
-  the kind's whole population to return one hour's rows;
+- the pre-fix slice count, forced to the visit-everything plan
+  shape production's planner chose (at this fixture's 200-symbol
+  scale Postgres 18's skip scan can dodge it), is canceled under a
+  tight statement_timeout — and EXPLAIN ANALYZE shows its scan
+  physically visiting the kind's whole population to return one
+  hour's rows;
 - the probe statement the new counter uses (SELECT id, kind, ts WHERE
   id > cursor ORDER BY id LIMIT n) is served by the primary-key index;
 - the module's chunked counter returns the week's exact count.
@@ -69,17 +72,31 @@ def _plan_nodes(node):
 
 
 def test_old_slice_count_shape_scans_the_whole_kind(big_db):
-    """The pre-fix verify count: one hour of quotes. The scan must
-    physically visit the kind's whole population (the ts bound is
-    unreachable behind the symbol column, so nearly every visited
-    row is discarded by the filter), and under a 50 ms statement
-    timeout the count is canceled outright — the production symptom.
-    (Visited = returned + removed-by-filter from EXPLAIN ANALYZE;
-    the plain-EXPLAIN Plan Rows figure is the post-filter estimate
-    and says nothing about how much was visited.)"""
+    """The pre-fix verify count: one hour of quotes.
+
+    At this fixture's scale (200 symbols) Postgres 18's skip scan can
+    dodge the trap, so the repro forces the plan shape production's
+    planner chose on the 182M-row table — the one whose QueryCanceled
+    is recorded verbatim in quote/2026-W48's refusal: a scan that must
+    visit the kind's whole population because the ts bound sits
+    behind the symbol column. Forced to that shape (index paths off,
+    no parallel workers), EXPLAIN ANALYZE must show the scan
+    physically visiting the whole kind to return one hour's rows, and
+    under a 10 ms statement timeout the count is canceled outright.
+    (Visited = returned + removed-by-filter; the plain-EXPLAIN Plan
+    Rows figure is the post-filter estimate and says nothing about
+    how much was visited.)"""
     slice_sql = ("SELECT count(*) FROM events WHERE kind = 'quote'"
                  " AND ts >= :lo AND ts < :hi")
+    force_shape = (
+        "SET LOCAL enable_indexscan = 'off'",
+        "SET LOCAL enable_indexonlyscan = 'off'",
+        "SET LOCAL enable_bitmapscan = 'off'",
+        "SET LOCAL max_parallel_workers_per_gather = 0",
+    )
     with big_db.tx() as c:
+        for stmt in force_shape:
+            c.execute(text(stmt))
         plan = c.execute(
             text('EXPLAIN (ANALYZE, FORMAT JSON) ' + slice_sql),
             {'lo': WS, 'hi': WS + 3600}).scalar()
@@ -91,7 +108,9 @@ def test_old_slice_count_shape_scans_the_whole_kind(big_db):
     assert visited > 500_000
     with pytest.raises(Exception) as excinfo:
         with big_db.tx() as c:
-            c.execute(text("SET LOCAL statement_timeout = '50ms'"))
+            for stmt in force_shape:
+                c.execute(text(stmt))
+            c.execute(text("SET LOCAL statement_timeout = '10ms'"))
             c.execute(text(slice_sql), {'lo': WS, 'hi': WS + 3600})
     assert 'statement timeout' in str(excinfo.value)
 
