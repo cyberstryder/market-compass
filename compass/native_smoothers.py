@@ -162,6 +162,39 @@ def queue_signal(db,c,p,event,payload,now,event_time):
                  event_time=event_time,cohort_time=p.get('model_entry_time'),publication=publication)
 
 
+QUOTE_REPOLL_MAX_AGE_SECONDS=2.0
+
+
+def _quote_age(q):
+    try:age=float((q or {}).get('quote_age_seconds'))
+    except (TypeError,ValueError):return None
+    return age if math.isfinite(age) else None
+
+
+def _fresher_quote(data,contract,q):
+    """One re-poll when the quote about to be recorded is stale.
+
+    The strict scorer refuses quotes older than 5s; entry quotes stamped
+    at 5.09s / 5.11s (ASML / AXP, week of 2026-12-07) excluded two winners
+    by a tenth of a second. When the fetched quote is already older than
+    QUOTE_REPOLL_MAX_AGE_SECONDS at stamp time, fetch once more and keep
+    the fresher read. A batch-level provider failure (the exception name
+    stamped as the reason) is not re-polled — it would fail the same way.
+    """
+    age=_quote_age(q)
+    if age is not None and age<=QUOTE_REPOLL_MAX_AGE_SECONDS:return q
+    if not contract:return q
+    if (isinstance(q,dict) and q.get('status')=='unavailable' and age is None
+            and q.get('reason') not in (None,'missing_batch_quote')):
+        return q
+    try:fresh=data.quote(contract)
+    except Exception:return q
+    if not isinstance(fresh,dict) or not fresh:return q
+    fresh_age=_quote_age(fresh)
+    if age is None or fresh_age is None or fresh_age<age:return fresh
+    return q
+
+
 def refresh_entry_quotes(signals,data,now):
     """Freeze the final cohort against quotes fetched together at publication."""
     # Live underlying for the print, fetched in the same publication batch
@@ -182,8 +215,17 @@ def refresh_entry_quotes(signals,data,now):
         quotes={c['symbol']:{'status':'unavailable','reason':type(exc).__name__} for c in contracts}
     for p in signals:
         if not p.get('contract'):continue
+        if p.get('status') in ('WIN','LOSS','UNRESOLVED') or p.get('exit_quote'):
+            # Freeze (2026-12-10): the monitor already resolved this pick.
+            # Its recorded entry quote predates the resolution and must
+            # not be overwritten by the publication refresh — a later
+            # entry stamp fails the scorer's time-ordering check against
+            # the exit quote (MARA, week of 2026-12-07: entry refreshed
+            # 09:41:50 after the exit capture at 09:39:20; pair refused).
+            continue
         p.setdefault('selection_option_observation',dict(quote=p.get('quote'),entry_premium=p.get('entry_premium'),est_return_pct=p.get('est_return_pct')))
         q=quotes.get(p['contract']['symbol'],{'status':'unavailable','reason':'missing_batch_quote'})
+        q=_fresher_quote(data,p['contract'],q)
         p.update(quote=q,entry_premium=None,est_return_pct=None,entry_quote_refreshed_at=now)
         if q.get('status') in ('available','wide_spread') and q.get('midpoint',0)>0:
             p['entry_premium']=q['midpoint']
@@ -276,6 +318,7 @@ def schedule(db,data,now):
                         expiry_date=monday+timedelta(days=4)  # Standard Friday (5-7 DTE)
                     contract=data.contract(ticker,expiry_date,signal['direction'],signal['entry_price'])
                     q=data.quote(contract) if contract else None
+                    q=_fresher_quote(data,contract,q)
                     signal.update(contract=contract,quote=q)
                     if q and q.get('status') in ('available','wide_spread'):
                         signal['entry_premium']=q['midpoint']
@@ -312,6 +355,11 @@ def schedule(db,data,now):
                       'quality_version','quality_score','quality_atr_score','quality_reliability_score','quality_option_adjustment')
         for p in signals:
             current=c.execute(select(weekly.c.payload).where(weekly.c.id==p['id']).with_for_update()).scalar_one()
+            if current.get('status') in ('WIN','LOSS','UNRESOLVED') or current.get('exit_quote'):
+                # Freeze (2026-12-10): the monitor resolved this pick
+                # while the batch quotes were fetched; never merge
+                # refreshed entry fields over its resolution record.
+                p.update(current);continue
             current.update({k:p[k] for k in entry_fields if k in p});p.update(current)
         ranked=rank_signals(signals)
         # Shadow board (2026-10-31): annotate executable cost from the
@@ -960,6 +1008,40 @@ def backfill_coverage(data,p,sessions):
     return True
 
 
+def _exit_quote_scoreable(q):
+    """True when a captured exit quote passes the strict scorer's
+    exit-side usability checks (available, sane bid<=ask, age <= 5s)."""
+    if not isinstance(q,dict) or q.get('status')!='available':return False
+    try:bid=float(q.get('bid'));ask=float(q.get('ask'))
+    except (TypeError,ValueError):return False
+    age=_quote_age(q)
+    return 0<=bid<=ask and ask>0 and age is not None and 0<=age<=5
+
+
+def _capture_exit_quote(data,p):
+    """Capture the exit quote at resolution time (touch detection or
+    week closure), with ONE immediate retry when the first capture is
+    not scoreable — a single stale read at the touch was the stale-exit
+    exclusion class (BABA, week of 2026-12-07: first capture 11.2s old).
+    The better capture is kept: scoreable beats not; between two
+    unscoreable captures, the one carrying a bid, then the fresher."""
+    contract=p.get('contract')
+    if not contract:return {'status':'unavailable','reason':'no_contract'}
+    try:q=data.quote(contract)
+    except Exception as e:return {'status':'unavailable','reason':type(e).__name__}
+    if _exit_quote_scoreable(q):return q
+    try:retry=data.quote(contract)
+    except Exception:return q
+    if _exit_quote_scoreable(retry):return retry
+    def _rank(x):
+        if not isinstance(x,dict):return (0,0.0)
+        try:float(x.get('bid'))
+        except (TypeError,ValueError):return (0,0.0)
+        age=_quote_age(x)
+        return (1,-(age if age is not None else 1e9))
+    return retry if _rank(retry)>_rank(q) else q
+
+
 def monitor(db,data,now):
     monday=monday_for(now).isoformat()
     with db.tx() as c:
@@ -1008,8 +1090,7 @@ def monitor(db,data,now):
             hit=hits.iloc[0];p.update(status='WIN',resolution_time=hits.index[0].timestamp(),exit_underlying=p['target_price'],
                 touch_bar={k:float(hit[k]) for k in ('open','high','low','close')},touch_detected_at=now)
             # Capture at observation time, never substitute an old hourly premium.
-            try:p['exit_quote']=data.quote(p['contract']) if p.get('contract') else {'status':'unavailable','reason':'no_contract'}
-            except Exception as e:p['exit_quote']={'status':'unavailable','reason':type(e).__name__}
+            p['exit_quote']=_capture_exit_quote(data,p)
         with db.tx() as c:
             current=c.execute(select(weekly.c.payload).where(weekly.c.id==p['id']).with_for_update()).scalar_one()
             if current['status']!='OPEN':continue
@@ -1113,8 +1194,7 @@ def monitor(db,data,now):
         # the same quote capture the target-touch path uses, so a LOSS or
         # UNRESOLVED week is measurable (or visibly unmeasurable) instead of
         # silently carrying no exit quote and no option P&L.
-        try:p['exit_quote']=data.quote(p['contract']) if p.get('contract') else {'status':'unavailable','reason':'no_contract'}
-        except Exception as e:p['exit_quote']={'status':'unavailable','reason':type(e).__name__}
+        p['exit_quote']=_capture_exit_quote(data,p)
         # An observed target is not an option fill or option profit.
         final_seen=(p.get('last_seen_at') or 0)==closing[-1]['close']-60
         if p.get('status')!='WIN':

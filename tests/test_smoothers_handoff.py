@@ -194,7 +194,7 @@ def test_monitor_captures_completed_touch_bar_and_fresh_quote_then_deduplicates(
     class Provider:
         calls=0
         def bar_batch(self,*args):return {'AAA':pd.DataFrame(dict(open=[100],high=[102.1],low=[99.9],close=[101.8]),index=pd.to_datetime([entry],unit='s',utc=True))}
-        def quote(self,contract):self.calls+=1;return dict(status='available',bid=1.4,ask=1.6,midpoint=1.5,quote_at_ms=(entry+75)*1000)
+        def quote(self,contract):self.calls+=1;return dict(status='available',bid=1.4,ask=1.6,midpoint=1.5,quote_at_ms=(entry+75)*1000,quote_age_seconds=1)
     provider=Provider()
     with db.tx() as c:save(db,c,p);c.execute(outbox.delete())
     monitor(db,provider,entry+75);monitor(db,provider,entry+76)

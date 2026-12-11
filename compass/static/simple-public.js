@@ -147,7 +147,7 @@ function weekAcc(w){
       + (w.scored ? ' · ' + pct(w.win_rate) : ''),
     '<b>' + money(w.net) + '</b> tracked P&L over <b>' + num(w.measured) + '</b> measured picks'];
   if(w.open) items.push('<b>' + num(w.open) + '</b> still open');
-  if(w.excluded) items.push('<b>' + num(w.excluded) + '</b> resolved without a usable exit quote (excluded)');
+  if(w.excluded) items.push('<b>' + num(w.excluded) + '</b> resolved without a usable quote pair (excluded)');
   if(w.undelivered) items.push('<b>' + num(w.undelivered) + '</b> never alerted (excluded from stats)');
   var body = sumLine(items);
   if(w.tiers && w.tiers.length){
@@ -188,7 +188,7 @@ function weekliesBody(block){
   var items = ['<b>' + num(st.tracked) + '</b> picks resolved all time',
     '<b>' + num(st.wins) + '</b> target hits · ' + pct(st.win_rate),
     '<b>' + money(st.pnl) + '</b> tracked P&L (measured subset)'];
-  if(st.excluded) items.push('<b>' + num(st.excluded) + '</b> excluded — no usable exit quote');
+  if(st.excluded) items.push('<b>' + num(st.excluded) + '</b> excluded — no usable quote pair');
   if(st.undelivered) items.push('<b>' + num(st.undelivered) + '</b> excluded — alert never delivered (' + money(st.undelivered_pnl) + ')');
   var html = explainerHtml('smoothers') + sumLine(items);
   var weeks = block.weeks || [];

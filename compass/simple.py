@@ -170,7 +170,7 @@ def _smoothers(db, c, now):
     # underlying outcome and is counted by status for every delivered
     # resolved pick. Option P&L is a separate, measured subset: resolved
     # picks whose entry and exit quotes are both usable. A resolved pick
-    # without a usable exit quote is tallied as 'excluded' beside the
+    # without a usable quote pair is tallied as 'excluded' beside the
     # headline — the futures data_gap pattern — never silently dropped
     # (previously such picks vanished and the win rate divided by the
     # measured subset only).
@@ -264,7 +264,7 @@ def _smoothers(db, c, now):
         "every delivered pick that resolved WIN or LOSS. Tracked P&L = the "
         "tracked option estimate (bought at ask, sold at bid, minus fees) over "
         "the measured subset: resolved picks with usable entry and exit "
-        "quotes. Resolved picks without a usable exit quote (including "
+        "quotes. Resolved picks without a usable quote pair (including "
         "unresolved weeks) are tallied as 'excluded', never silently "
         "dropped. Only picks whose entry alert was actually delivered to "
         "Discord count; measured picks that were never alerted are excluded "
