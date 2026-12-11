@@ -2334,9 +2334,25 @@ def _futures_week(db, c, now):
             "closes": closes, "sessions": sess_list}
 
 
-# Last successfully built tracking blocks, per section, for the
-# serve-stale path in _tracking_stock_sweeps_isolated below.
+# Last successfully built tracking blocks, for the serve-stale path
+# in _tracking_stock_sweeps_isolated below. Scoped per Store instance
+# (stashed on the db object): a process serves exactly one production
+# store, and per-store scoping keeps the cache from leaking across
+# the many Store instances the test suite builds in one process. The
+# module-level dict is only a fallback for stub stores that reject
+# attribute assignment.
 _LAST_GOOD_TRACKING_BLOCKS = {}
+
+
+def _last_good_blocks(db):
+    cache = getattr(db, "_last_good_tracking_blocks", None)
+    if cache is None:
+        cache = {}
+        try:
+            db._last_good_tracking_blocks = cache
+        except Exception:
+            return _LAST_GOOD_TRACKING_BLOCKS
+    return cache
 
 
 def _tracking_stock_sweeps_isolated(db, c, now):
@@ -2369,9 +2385,9 @@ def _tracking_stock_sweeps_isolated(db, c, now):
         except Exception:
             pass
     if isinstance(block, dict) and block.get("available"):
-        _LAST_GOOD_TRACKING_BLOCKS["stock_sweeps"] = copy.deepcopy(block)
+        _last_good_blocks(db)["stock_sweeps"] = copy.deepcopy(block)
         return block
-    last = _LAST_GOOD_TRACKING_BLOCKS.get("stock_sweeps")
+    last = _last_good_blocks(db).get("stock_sweeps")
     if last is not None:
         stale = copy.deepcopy(last)
         stale["stale"] = True

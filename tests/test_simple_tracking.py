@@ -402,6 +402,7 @@ def test_tracking_stock_sweeps_retry_on_fresh_tx_recovers(db, monkeypatch):
     stock_sweeps block down: the block's single-row read is retried on
     a fresh transaction (2026-12-11 cockpit failures)."""
     simple._LAST_GOOD_TRACKING_BLOCKS.clear()
+    simple._last_good_blocks(db).clear()
     _seed_stock_sweeps_state(db)
     real = simple._shadow_state
     calls = {'n': 0}
@@ -427,6 +428,7 @@ def test_tracking_stock_sweeps_serves_last_good_marked_stale(db, monkeypatch):
     transaction, the block serves its last good build (marked stale)
     instead of the zeroed empty state — and the summary still builds."""
     simple._LAST_GOOD_TRACKING_BLOCKS.clear()
+    simple._last_good_blocks(db).clear()
     _seed_stock_sweeps_state(db)
     with db.tx() as c:
         out = simple.tracking(db, c, NOW)
@@ -444,10 +446,35 @@ def test_tracking_stock_sweeps_empty_state_when_no_last_good(db, monkeypatch):
     """No last good block yet: a failed read degrades to the block's
     normal well-formed empty state (same shape as an unseeded book)."""
     simple._LAST_GOOD_TRACKING_BLOCKS.clear()
+    simple._last_good_blocks(db).clear()
     monkeypatch.setattr(simple, '_shadow_state', lambda db_, c_, key: {})
     with db.tx() as c:
         out = simple.summary(db, c, NOW)
     ss = out['tracking']['stock_sweeps']
+    assert ss['available'] is False
+    assert ss['counts'] == {'created': 0, 'open': 0, 'closed': 0,
+                            'data_gap': 0}
+    assert 'stale' not in ss
+
+
+def test_tracking_stock_sweeps_last_good_does_not_leak_across_stores(
+        db, tmp_path):
+    """The serve-stale cache is scoped per Store: a block built for
+    one store must never surface in another store's payload (the CI
+    suite builds many stores in one process; an empty store must
+    still render the clean empty state)."""
+    _seed_stock_sweeps_state(db)
+    with db.tx() as c:
+        out = simple.tracking(db, c, NOW)
+    assert out['stock_sweeps']['available'] is True
+    other = Store('sqlite:///' + str(tmp_path / 'other.db'))
+    other.initialize()
+    try:
+        with other.tx() as c:
+            out2 = simple.tracking(other, c, NOW)
+    finally:
+        other.engine.dispose()
+    ss = out2['stock_sweeps']
     assert ss['available'] is False
     assert ss['counts'] == {'created': 0, 'open': 0, 'closed': 0,
                             'data_gap': 0}
