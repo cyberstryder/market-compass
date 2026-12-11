@@ -14,8 +14,8 @@ Postgres (3M quote rows over three weeks, ~200 symbols, production
 index shape) and proves the three claims the fix rests on:
 
 - the pre-fix slice count, under a tight statement_timeout, is
-  canceled — and its plan shows a scan estimated at the kind's whole
-  population, not the slice's rows;
+  canceled — and EXPLAIN ANALYZE shows its scan physically visiting
+  the kind's whole population to return one hour's rows;
 - the probe statement the new counter uses (SELECT id, kind, ts WHERE
   id > cursor ORDER BY id LIMIT n) is served by the primary-key index;
 - the module's chunked counter returns the week's exact count.
@@ -69,19 +69,26 @@ def _plan_nodes(node):
 
 
 def test_old_slice_count_shape_scans_the_whole_kind(big_db):
-    """The pre-fix verify count: one hour of quotes. Its plan must
-    visit the kind's whole population (the ts bound is unreachable),
-    and under a 50 ms statement timeout it is canceled outright."""
-    import json as _json
+    """The pre-fix verify count: one hour of quotes. The scan must
+    physically visit the kind's whole population (the ts bound is
+    unreachable behind the symbol column, so nearly every visited
+    row is discarded by the filter), and under a 50 ms statement
+    timeout the count is canceled outright — the production symptom.
+    (Visited = returned + removed-by-filter from EXPLAIN ANALYZE;
+    the plain-EXPLAIN Plan Rows figure is the post-filter estimate
+    and says nothing about how much was visited.)"""
     slice_sql = ("SELECT count(*) FROM events WHERE kind = 'quote'"
                  " AND ts >= :lo AND ts < :hi")
     with big_db.tx() as c:
-        plan = c.execute(text('EXPLAIN (FORMAT JSON) ' + slice_sql),
-                         {'lo': WS, 'hi': WS + 3600}).scalar()
+        plan = c.execute(
+            text('EXPLAIN (ANALYZE, FORMAT JSON) ' + slice_sql),
+            {'lo': WS, 'hi': WS + 3600}).scalar()
     nodes = list(_plan_nodes(plan[0]['Plan']))
     scans = [n for n in nodes if n.get('Relation Name') == 'events']
     assert scans, 'expected a scan over events in the plan'
-    assert max(n['Plan Rows'] for n in scans) > 500_000
+    visited = max(n.get('Actual Rows', 0)
+                  + n.get('Rows Removed by Filter', 0) for n in scans)
+    assert visited > 500_000
     with pytest.raises(Exception) as excinfo:
         with big_db.tx() as c:
             c.execute(text("SET LOCAL statement_timeout = '50ms'"))
@@ -91,10 +98,11 @@ def test_old_slice_count_shape_scans_the_whole_kind(big_db):
 
 def test_count_probe_is_served_by_the_primary_key(big_db):
     with big_db.tx() as c:
-        plan = c.execute(text(
+        rows = c.execute(text(
             'EXPLAIN SELECT id, kind, ts FROM events'
             ' WHERE id > 1000 AND id <= 3050000'
-            ' ORDER BY id LIMIT 50000')).scalar()
+            ' ORDER BY id LIMIT 50000')).fetchall()
+    plan = '\n'.join(r[0] for r in rows)
     assert 'events_pkey' in plan
 
 
