@@ -17,23 +17,40 @@ Gate design (Josh's rule, 2026-10-19: verify R2 has the data, THEN prune):
   copy-archive:prune:<kind>:<week> so an interrupted run never re-verifies
   mid-delete or double-counts.
 - The completion recount (deleted == expected, certifying remaining == 0
-  before a week may flip to 'done') is sliced and banked the same way:
+  before a week may flip to 'done') is chunked and banked the same way:
   a count timeout stalls the week visibly (action='recount_pending')
   but can never wedge it silently behind a fieldless error.
-- The prune-time verify count is banked per slice the same way
-  (_verify_live_count): a slice that dies on the statement timeout
-  still banks a verify_error refusal and burns an attempt exactly as
-  before, but the slices already counted are not thrown away — the
-  refusal and the re-kick both carry verify_next_ts / verify_total, so
-  the next attempt resumes the count where the failed one stopped
-  instead of recounting the whole week from zero (quote/2026-W42,
-  2026-11-12: its refusal was banked by the retired six-hour count;
-  under the one-hour count a dense week is still 168 sequential slice
-  transactions, and an all-or-nothing count discards all of them on
-  any single timeout). The completed sum is over exactly the same
-  predicate and slices as a single-pass count, so the gate loses no
-  strictness; banked progress is dropped if the archive record's row
-  count changed since it was banked (a re-archive invalidates it).
+- Both exact counts walk the primary key in bounded probes
+  (_count_id_chunk) instead of counting by ts slices. A COUNT over
+  kind + ts range cannot be served by the events indexes — both are
+  (kind, symbol, ts), so the ts bound sits behind the symbol column
+  and the planner can only use the kind prefix: every slice recount
+  visited every live row of the kind (for quote, the bulk of a 182M-row
+  table) and died on the 30s statement timeout (quote/2026-W48: its
+  first one-hour slice timed out on every attempt from November 2026
+  on, attempts exhausted, the week refused for months). The probe is
+  the delete walk's statement — SELECT id, kind, ts WHERE id > cursor
+  ORDER BY id LIMIT n — whose work is bounded by the probe size, never
+  by the table; matches are counted in Python over exactly the
+  predicate the slice count used, so the summed count is the same
+  exact number, and the gate loses no strictness. Progress is banked
+  per chunk (verify_next_id / verify_total / verify_end_id on the
+  verify side, recount_next_id / recount_total / recount_end_id on the
+  recount side), so a failed chunk still banks a verify_error refusal
+  and burns an attempt exactly as before, but the chunks already
+  counted are not thrown away — the refusal and the re-kick both carry
+  the banked fields, so the next attempt resumes the count where the
+  failed one stopped instead of recounting the whole week from zero.
+  The walk covers the id space up to a max id captured when the count
+  starts (banked as *_end_id); rows inserted later carry newer ids
+  and — for the old weeks these gates run on — current timestamps,
+  and any in-window straggler inserted mid-count is the completion
+  recount's problem, exactly as in-flight writes into already-counted
+  slices were for the slice count. Banked progress is dropped if the
+  archive record's row count changed since it was banked (a re-archive
+  invalidates it); ts-slice progress banked by the retired counter is
+  ignored (its field names are gone), so a pre-fix refusal simply
+  recounts from id 0 under the new scheme.
 """
 import hashlib
 import logging
@@ -194,45 +211,54 @@ def _hash_object(client, bucket, key):
     return hasher.hexdigest(), size
 
 
-_COUNT_SLICE_SECONDS = 1 * 3600  # 168 slices per week
+# Exact counts walk the primary key in bounded probes (see the module
+# note): _COUNT_PROBE rows per statement, the delete walk's probe size.
+_COUNT_PROBE = int(os.environ.get('PRUNE_COUNT_PROBE', '50000'))
 
 
-def _count_rows(db, kind, lo, hi):
-    """Exact count as a sum of per-slice counts, each in its own
-    transaction. A single COUNT over a big week (21M+ rows) outlived
-    every timeout production enforces — statement_timeout first, then
-    transaction_timeout, and SET LOCAL lifts of both did not take
-    effect in the deployed service (2026-10-19/20). Slices were six
-    hours until W42 (2026-10-26/27): its densest six-hour slice still
-    outlived the 30s statement timeout and the week refused with
-    verify_error, so slices are one hour (~125k rows each, seconds per
-    transaction); the sum is exactly the week's count, so the gate
-    loses no strictness."""
-    total = 0
-    t = lo
-    while t < hi:
-        nxt = min(hi, t + _COUNT_SLICE_SECONDS)
-        with db.tx() as c:
-            total += c.execute(
-                select(func.count()).select_from(events).where(
-                    events.c.kind == kind, events.c.ts >= t,
-                    events.c.ts < nxt)).scalar() or 0
-        t = nxt
-    return total
+def _max_event_id(db):
+    """The id-space bound a fresh count walks to: the table's current
+    max id (a PK index probe, instant at any table size)."""
+    with db.tx() as c:
+        return c.execute(select(func.max(events.c.id))).scalar() or 0
 
 
-# The completion recount uses one-hour slices (168 per week). It runs
-# over a range the delete walk has just emptied, where the index still
-# carries the week's dead entries, and a six-hour kind+ts COUNT there
-# outlived the production statement timeout (2026-10-24, see
-# _completion_recount).
-_RECOUNT_SLICE_SECONDS = float(
-    os.environ.get('PRUNE_RECOUNT_SLICE_SECONDS', '3600'))
+def _count_id_chunk(db, kind, ws, we, cursor, end_id):
+    """One bounded chunk of an exact (kind, ts in [ws, we)) count:
+    probe the primary key above cursor (never past end_id) in its own
+    transaction and count matches in Python. Returns (matched,
+    next_cursor, done); done means the id range is exhausted.
+
+    The statement is the delete walk's probe — SELECT id, kind, ts
+    WHERE id > cursor ORDER BY id LIMIT n — the one events-table shape
+    production has proven it can serve at any size, because its work
+    is bounded by the probe, never by the table. The kind + ts-range
+    COUNT it replaces had no servable shape: both events indexes are
+    (kind, symbol, ts), so the ts bound is unreachable behind the
+    symbol column and the planner could only scan the kind prefix —
+    the whole live population of the kind — per slice."""
+    with db.tx() as c:
+        rows = c.execute(
+            select(events.c.id, events.c.kind, events.c.ts)
+            .where(events.c.id > cursor, events.c.id <= end_id)
+            .order_by(events.c.id).limit(_COUNT_PROBE)).all()
+    if not rows:
+        return 0, cursor, True
+    matched = sum(1 for r in rows
+                  if r[1] == kind and ws <= (r[2] or 0) < we)
+    nxt = rows[-1][0]
+    return matched, nxt, len(rows) < _COUNT_PROBE or nxt >= end_id
 
 
-def _bank_recount(db, kind, pstr, st, nxt, total):
-    st['recount_next_ts'] = nxt
+# The completion recount walks the same id chunks. It runs over an id
+# space the delete walk has just emptied, where the kind + ts COUNT
+# died on the production statement timeout even over the emptied range
+# (2026-10-24, see _completion_recount); a PK probe there is as cheap
+# as anywhere else in the id space.
+def _bank_recount(db, kind, pstr, st, cursor, total, end_id):
+    st['recount_next_id'] = cursor
     st['recount_total'] = total
+    st['recount_end_id'] = end_id
     st['updated_at'] = time.time()
     _set_prune_state(db, kind, pstr, st)
 
@@ -242,110 +268,124 @@ def _completion_recount(db, kind, pstr, st, ws, we, deadline):
     gate (deleted >= expected_rows). Returns the remaining count when
     the recount completes, or None while it is still pending.
 
-    The recount this replaces called _count_rows once, all-or-nothing,
-    AFTER the final deletions were already banked. On quote/2026-W40 a
-    slice COUNT over the just-emptied range died on the statement
-    timeout, the exception escaped prune_next into the route's
-    fieldless error body, and every retry re-ran the recount from zero
-    and banked nothing — the week wedged at 'deleting' with
+    The recount this replaces called the ts-slice count once,
+    all-or-nothing, AFTER the final deletions were already banked. On
+    quote/2026-W40 a slice COUNT over the just-emptied range died on
+    the statement timeout, the exception escaped prune_next into the
+    route's fieldless error body, and every retry re-ran the recount
+    from zero and banked nothing — the week wedged at 'deleting' with
     deleted == expected and, selection being oldest-week-first,
-    blocked the whole prune queue behind it (2026-10-24). So the
-    recount now mirrors the delete walk: one-hour slices of the SAME
-    kind + ts-range predicate _count_rows uses (via _count_rows
-    itself, one internal slice per call — the completed sum is exactly
-    the week's live count, so the gate loses no strictness), progress
-    banked in prune state (recount_next_ts / recount_total) after
-    every slice, bounded by the caller's deadline. A slice that raises
-    is caught here: the last banked progress stays, recount_error
-    notes the failure, and the caller returns a fielded
-    'recount_pending' — a recount failure must never escape prune_next
-    or masquerade as the fieldless error body again. State rows banked
-    before this fix carry no recount fields; missing fields mean a
-    fresh recount from the week start."""
-    nxt = st.get('recount_next_ts')
+    blocked the whole prune queue behind it (2026-10-24). The recount
+    then moved to banked one-hour slices of the same kind + ts
+    predicate, and now walks the primary key in _count_id_chunk probes
+    (the slice COUNT itself became the failure: it scans the whole
+    live population of the kind per slice — quote/2026-W48's verify).
+    The completed sum is over exactly the same predicate, so the gate
+    loses no strictness; progress is banked in prune state
+    (recount_next_id / recount_total / recount_end_id) after every
+    chunk, bounded by the caller's deadline. A chunk that raises is
+    caught here: the last banked progress stays, recount_error notes
+    the failure, and the caller returns a fielded 'recount_pending' —
+    a recount failure must never escape prune_next or masquerade as
+    the fieldless error body again. State rows banked before this fix
+    carry ts-slice recount fields (recount_next_ts), which the id walk
+    ignores; missing id fields mean a fresh recount from id 0."""
+    cursor = st.get('recount_next_id')
     total = st.get('recount_total')
-    if nxt is None or total is None or not ws <= nxt <= we:
-        nxt, total = ws, 0
-    while nxt < we:
+    end_id = st.get('recount_end_id')
+    if (cursor is None or total is None or end_id is None
+            or not 0 <= cursor <= end_id):
+        cursor, total, end_id = 0, 0, _max_event_id(db)
+    done = cursor >= end_id
+    while not done:
         if time.time() >= deadline:
             break
-        slice_hi = min(we, nxt + _RECOUNT_SLICE_SECONDS)
         try:
-            n = _count_rows(db, kind, nxt, slice_hi)
+            n, cursor, done = _count_id_chunk(
+                db, kind, ws, we, cursor, end_id)
         except Exception as e:
             st['recount_error'] = str(e)[:300]
             break
         total += n
-        nxt = slice_hi
         st.pop('recount_error', None)
         try:
-            _bank_recount(db, kind, pstr, st, nxt, total)
+            _bank_recount(db, kind, pstr, st, cursor, total, end_id)
         except Exception as e:
             st['recount_error'] = f'recount bank failed: {e}'[:300]
             break
-    if nxt >= we:
+    if done:
         return total
     # Pending: bank where the recount stopped (covers the
-    # deadline-before-first-slice and slice-failure exits; a no-op
+    # deadline-before-first-chunk and chunk-failure exits; a no-op
     # rewrite when the loop already banked this exact point).
     try:
-        _bank_recount(db, kind, pstr, st, nxt, total)
+        _bank_recount(db, kind, pstr, st, cursor, total, end_id)
     except Exception:
         pass
     return None
 
 
 # The verify-side twin of the banked recount fields: where the
-# prune-time live count stopped (verify_next_ts) and its running sum
-# (verify_total). They ride through verify_error refusals and verify
-# re-kicks so a retry resumes instead of recounting from the week
-# start; see _verify_live_count.
-_VERIFY_COUNT_FIELDS = ('verify_next_ts', 'verify_total')
+# prune-time live count stopped in the id walk (verify_next_id), its
+# running sum (verify_total), and the id bound it is walking to
+# (verify_end_id). They ride through verify_error refusals and verify
+# re-kicks so a retry resumes instead of recounting from id 0; see
+# _verify_live_count.
+_VERIFY_COUNT_FIELDS = ('verify_next_id', 'verify_total', 'verify_end_id')
 
 
-def _bank_verify_count(db, kind, pstr, nxt, total):
+def _bank_verify_count(db, kind, pstr, cursor, total, end_id):
     st = _prune_states(_all_copy_state(db)).get((kind, pstr), {})
-    st['verify_next_ts'] = nxt
+    st['verify_next_id'] = cursor
     st['verify_total'] = total
+    st['verify_end_id'] = end_id
     st['updated_at'] = time.time()
     _set_prune_state(db, kind, pstr, st)
 
 
 def _verify_live_count(db, kind, pstr, st, ws, we):
     """Exact live count for the prune-time gate, resumable across
-    attempts: one-hour slices of the same kind + ts-range predicate
-    _count_rows uses (via _count_rows itself, one internal slice per
-    call), progress banked in prune state (verify_next_ts /
-    verify_total) after every slice.
+    attempts: bounded primary-key probes (_count_id_chunk) over the
+    whole id space up to a max id captured when the count starts,
+    progress banked in prune state (verify_next_id / verify_total /
+    verify_end_id) after every chunk.
 
-    The single-pass count this replaces ran all 168 slices inside one
-    _verify_week call and kept the sum in a local: a slice that died
-    on the statement timeout (the W42 class — its densest slice
-    outlived 30s even at one hour under load) discarded every slice
-    already counted, and each retry paid the full week again. The
-    refusal contract is unchanged — a failed slice raises out of here
-    after banking, the worker banks the same verify_error refusal and
-    burns the same attempt — only the work is no longer repeated.
-    Slices are counted exactly once, in order, so the completed sum
-    is exactly the week's live count; as with a single-pass count,
-    rows written into an already-counted slice while verification is
-    in flight are the completion recount's problem, not this gate's.
-    State banked before this fix carries no verify fields; missing
-    fields mean a fresh count from the week start."""
-    nxt = st.get('verify_next_ts')
+    The ts-slice count this replaces ran 168 one-hour COUNTs of the
+    kind + ts-range predicate inside one _verify_week call. That
+    predicate has no servable plan on the events table — both indexes
+    are (kind, symbol, ts), so the ts bound sits behind the symbol
+    column and every slice scanned the kind's whole live population —
+    and a slice that died on the statement timeout (quote/2026-W48:
+    its FIRST slice, on every attempt, from November 2026 on) burned
+    an attempt even though the slices already counted stayed banked.
+    The refusal contract is unchanged — a failed chunk raises out of
+    here after banking, the worker banks the same verify_error refusal
+    and burns the same attempt — only the work is no longer repeated
+    and no single statement can outlive the timeout. Chunks are
+    counted exactly once, in id order, so the completed sum is exactly
+    the week's live count; rows inserted above the captured end_id
+    while verification is in flight are the completion recount's
+    problem, not this gate's, exactly as rows written into an
+    already-counted slice were. State banked before this fix carries
+    ts-slice fields (verify_next_ts), which the id walk ignores;
+    missing id fields mean a fresh count from id 0."""
+    cursor = st.get('verify_next_id')
     total = st.get('verify_total')
-    if nxt is None or total is None or not ws <= nxt <= we:
-        nxt, total = ws, 0
-    while nxt < we:
-        slice_hi = min(we, nxt + _COUNT_SLICE_SECONDS)
+    end_id = st.get('verify_end_id')
+    if (cursor is None or total is None or end_id is None
+            or not 0 <= cursor <= end_id):
+        cursor, total, end_id = 0, 0, _max_event_id(db)
+    while cursor < end_id:
         try:
-            n = _count_rows(db, kind, nxt, slice_hi)
+            n, cursor, done = _count_id_chunk(
+                db, kind, ws, we, cursor, end_id)
         except Exception:
-            _bank_verify_count(db, kind, pstr, nxt, total)
+            _bank_verify_count(db, kind, pstr, cursor, total, end_id)
             raise
         total += n
-        nxt = slice_hi
-        _bank_verify_count(db, kind, pstr, nxt, total)
+        _bank_verify_count(db, kind, pstr, cursor, total, end_id)
+        if done:
+            break
     return total
 
 
@@ -902,7 +942,7 @@ def _prune_next_locked(db, client, bucket, now=None, row_budget=50000):
                                         time.time()
                                         + _DELETE_CALL_SECONDS)
         if remaining is None:
-            # Recount incomplete (deadline reached or a slice failed):
+            # Recount incomplete (deadline reached or a chunk failed):
             # progress is banked in prune state and the week stays
             # 'deleting'; the driver sees a fielded pending instead of
             # the route's fieldless error body, and the next call
@@ -913,7 +953,7 @@ def _prune_next_locked(db, client, bucket, now=None, row_budget=50000):
                     'deleted_total': st['deleted'],
                     'expected_rows': st['expected_rows'],
                     'status': st['status'],
-                    'recount_next_ts': st.get('recount_next_ts'),
+                    'recount_next_id': st.get('recount_next_id'),
                     'recount_total': st.get('recount_total'),
                     'recount_error': st.get('recount_error')}
         if remaining == 0 and st['deleted'] == st['expected_rows']:
