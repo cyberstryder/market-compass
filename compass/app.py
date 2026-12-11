@@ -609,7 +609,7 @@ def create_app(cfg=None):
     from .snapshot_cache import SnapshotCache
     dashboard_cache = SnapshotCache()
     studies_cache = SnapshotCache(ttl=300)
-    simple_cache = SnapshotCache()
+    simple_cache = SnapshotCache(ttl=60, stale_on_error=True)
 
     @app.get("/api/state")
     def get_state(): return dashboard_cache.get(snapshot_fast)
@@ -704,9 +704,12 @@ def create_app(cfg=None):
         # Plain-English scoreboards + drill-downs. Read-only.
         # Through SnapshotCache (Task 003 item 7): summary() runs five
         # prefix scans plus a Config() rebuild, and this route is
-        # public — every hit used to rescan. Same coalescing + TTL
-        # semantics as dashboard_cache: bursts share one build, and
-        # the payload is at most the TTL stale.
+        # public — every hit used to rescan. Bursts share one build.
+        # The simple cache runs a 60s TTL with serve-stale-on-error:
+        # the build is heavy (tens of seconds under DB load), and a
+        # failed refresh must return the last good payload as valid
+        # JSON rather than a 500 — the public page and the cockpit
+        # assembler both parse this route (2026-12-11 fix).
         def build():
             from .simple import summary
             with db.tx() as c:

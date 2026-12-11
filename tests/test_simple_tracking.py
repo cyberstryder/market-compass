@@ -380,3 +380,75 @@ def test_public_page_tracking_wiring():
     assert 'mgc_extended' in js
     assert 'Extended window' in js
     assert '15:45 ET' in js
+
+
+def _seed_stock_sweeps_state(db):
+    with db.tx() as c:
+        db.put(c, 'stock_sweeps:state', {
+            'counts': {'created': 3, 'open': 1, 'closed': 2,
+                       'data_gap': 0},
+            'first_session': '2026-11-17',
+            'underlying': {'n': 2, 'net': 55.0, 'pf': 2.1,
+                           'win_rate': 50.0},
+            'premium': {'n': 2, 'net': 30.0, 'pf': 1.5,
+                        'win_rate': 50.0},
+            'per_symbol': {'AMD': {'n': 2, 'net': 55.0}},
+            'book': {'AMD': 0.35, 'QQQ': 0.5}, 'windows': []})
+
+
+def test_tracking_stock_sweeps_retry_on_fresh_tx_recovers(db, monkeypatch):
+    """A poisoned shared build transaction (a statement timeout aborts
+    it, so every later read in it fails) must not take the
+    stock_sweeps block down: the block's single-row read is retried on
+    a fresh transaction (2026-12-11 cockpit failures)."""
+    simple._LAST_GOOD_TRACKING_BLOCKS.clear()
+    _seed_stock_sweeps_state(db)
+    real = simple._shadow_state
+    calls = {'n': 0}
+
+    def flaky(db_, c_, key):
+        if key == 'stock_sweeps:state':
+            calls['n'] += 1
+            if calls['n'] == 1:
+                return {}
+        return real(db_, c_, key)
+
+    monkeypatch.setattr(simple, '_shadow_state', flaky)
+    with db.tx() as c:
+        out = simple.tracking(db, c, NOW)
+    ss = out['stock_sweeps']
+    assert ss['available'] is True
+    assert ss['counts']['created'] == 3
+    assert 'stale' not in ss
+
+
+def test_tracking_stock_sweeps_serves_last_good_marked_stale(db, monkeypatch):
+    """When the state read fails on both the shared and a fresh
+    transaction, the block serves its last good build (marked stale)
+    instead of the zeroed empty state — and the summary still builds."""
+    simple._LAST_GOOD_TRACKING_BLOCKS.clear()
+    _seed_stock_sweeps_state(db)
+    with db.tx() as c:
+        out = simple.tracking(db, c, NOW)
+    assert out['stock_sweeps']['available'] is True
+    monkeypatch.setattr(simple, '_shadow_state', lambda db_, c_, key: {})
+    with db.tx() as c:
+        out = simple.summary(db, c, NOW)
+    ss = out['tracking']['stock_sweeps']
+    assert ss['available'] is True and ss.get('stale') is True
+    assert ss['counts']['created'] == 3
+    assert ss['underlying']['net'] == 55.0
+
+
+def test_tracking_stock_sweeps_empty_state_when_no_last_good(db, monkeypatch):
+    """No last good block yet: a failed read degrades to the block's
+    normal well-formed empty state (same shape as an unseeded book)."""
+    simple._LAST_GOOD_TRACKING_BLOCKS.clear()
+    monkeypatch.setattr(simple, '_shadow_state', lambda db_, c_, key: {})
+    with db.tx() as c:
+        out = simple.summary(db, c, NOW)
+    ss = out['tracking']['stock_sweeps']
+    assert ss['available'] is False
+    assert ss['counts'] == {'created': 0, 'open': 0, 'closed': 0,
+                            'data_gap': 0}
+    assert 'stale' not in ss

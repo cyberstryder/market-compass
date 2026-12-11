@@ -33,3 +33,26 @@ def test_expiry_and_failed_refresh_do_not_return_old_evidence():
     with pytest.raises(RuntimeError, match='database unavailable'):
         cache.get(failed)
     assert cache.get(lambda: {'asof': 3}) == {'asof': 3}
+
+
+def test_stale_on_error_serves_last_good_and_retries_next_call():
+    # Opt-in mode (the public /api/simple cache): a failed refresh
+    # serves the last good payload instead of propagating, but expiry
+    # is not extended — the next call retries the build.
+    clock = [1]
+    cache = SnapshotCache(ttl=2, clock=lambda: clock[0],
+                          stale_on_error=True)
+    assert cache.get(lambda: {'asof': 1}) == {'asof': 1}
+    clock[0] = 5
+    def failed():
+        raise RuntimeError('database unavailable')
+    assert cache.get(failed) == {'asof': 1}
+    assert cache.get(lambda: {'asof': 5}) == {'asof': 5}
+
+
+def test_stale_on_error_without_prior_value_still_raises():
+    cache = SnapshotCache(stale_on_error=True)
+    def failed():
+        raise RuntimeError('database unavailable')
+    with pytest.raises(RuntimeError, match='database unavailable'):
+        cache.get(failed)

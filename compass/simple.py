@@ -11,6 +11,7 @@ flow pulse (paper tracks). 0DTE is scored by hit rate /
 counts — no dollars, and the UI must say so.
 """
 
+import copy
 import re
 from collections import defaultdict
 from datetime import datetime
@@ -2333,6 +2334,51 @@ def _futures_week(db, c, now):
             "closes": closes, "sessions": sess_list}
 
 
+# Last successfully built tracking blocks, per section, for the
+# serve-stale path in _tracking_stock_sweeps_isolated below.
+_LAST_GOOD_TRACKING_BLOCKS = {}
+
+
+def _tracking_stock_sweeps_isolated(db, c, now):
+    """Stock Sweeps block, isolated from the shared build transaction.
+
+    summary() builds the whole page inside ONE transaction. A single
+    statement that hits the connection's 30s statement_timeout aborts
+    that transaction, and every later read in it fails instantly — the
+    single-row stock_sweeps:state read included, which is how this
+    block kept vanishing (available=False, zeroed counts) from an
+    otherwise-valid payload under RTH / prune load, and twice killed
+    the cockpit snapshot (2026-12-09, 2026-12-11). So: try the shared
+    connection; if the block comes back unavailable, retry the read on
+    a FRESH transaction; if that also fails, serve the last good block
+    (marked "stale": true) rather than the zeroed empty state. Only
+    when no good block has ever been built does the caller get the
+    block's normal well-formed empty state. Payload shape is unchanged
+    on the healthy path."""
+    block = None
+    try:
+        block = _tracking_stock_sweeps(db, c, now)
+    except Exception:
+        block = None
+    if not (isinstance(block, dict) and block.get("available")):
+        try:
+            with db.tx() as c2:
+                retry = _tracking_stock_sweeps(db, c2, now)
+            if isinstance(retry, dict) and retry.get("available"):
+                block = retry
+        except Exception:
+            pass
+    if isinstance(block, dict) and block.get("available"):
+        _LAST_GOOD_TRACKING_BLOCKS["stock_sweeps"] = copy.deepcopy(block)
+        return block
+    last = _LAST_GOOD_TRACKING_BLOCKS.get("stock_sweeps")
+    if last is not None:
+        stale = copy.deepcopy(last)
+        stale["stale"] = True
+        return stale
+    return block
+
+
 def tracking(db, c, now):
     """The proving grounds behind the scoreboards (Josh, 2026-10-25).
     Each section fails independently to None so one bad store never
@@ -2341,7 +2387,7 @@ def tracking(db, c, now):
     for key, fn in (("futures_sweep", _tracking_futures_sweep),
                     ("futures_week", _futures_week),
                     ("mym_tom", _tracking_mym_tom),
-                    ("stock_sweeps", _tracking_stock_sweeps),
+                    ("stock_sweeps", _tracking_stock_sweeps_isolated),
                     ("scanner", _tracking_scanner),
                     ("trend_day", _tracking_trend_day),
                     ("iv_spread", _tracking_iv_spread),
