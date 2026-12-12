@@ -20,37 +20,49 @@ Gate design (Josh's rule, 2026-10-19: verify R2 has the data, THEN prune):
   before a week may flip to 'done') is chunked and banked the same way:
   a count timeout stalls the week visibly (action='recount_pending')
   but can never wedge it silently behind a fieldless error.
-- Both exact counts walk the primary key in bounded probes
-  (_count_id_chunk) instead of counting by ts slices. A COUNT over
-  kind + ts range cannot be served by the events indexes — both are
-  (kind, symbol, ts), so the ts bound sits behind the symbol column
-  and the planner can only use the kind prefix: every slice recount
-  visited every live row of the kind (for quote, the bulk of a 182M-row
-  table) and died on the 30s statement timeout (quote/2026-W48: its
-  first one-hour slice timed out on every attempt from November 2026
-  on, attempts exhausted, the week refused for months). The probe is
-  the delete walk's statement — SELECT id, kind, ts WHERE id > cursor
-  ORDER BY id LIMIT n — whose work is bounded by the probe size, never
-  by the table; matches are counted in Python over exactly the
-  predicate the slice count used, so the summed count is the same
-  exact number, and the gate loses no strictness. Progress is banked
-  per chunk (verify_next_id / verify_total / verify_end_id on the
-  verify side, recount_next_id / recount_total / recount_end_id on the
-  recount side), so a failed chunk still banks a verify_error refusal
-  and burns an attempt exactly as before, but the chunks already
-  counted are not thrown away — the refusal and the re-kick both carry
-  the banked fields, so the next attempt resumes the count where the
-  failed one stopped instead of recounting the whole week from zero.
-  The walk covers the id space up to a max id captured when the count
-  starts (banked as *_end_id); rows inserted later carry newer ids
-  and — for the old weeks these gates run on — current timestamps,
-  and any in-window straggler inserted mid-count is the completion
-  recount's problem, exactly as in-flight writes into already-counted
-  slices were for the slice count. Banked progress is dropped if the
-  archive record's row count changed since it was banked (a re-archive
-  invalidates it); ts-slice progress banked by the retired counter is
-  ignored (its field names are gone), so a pre-fix refusal simply
-  recounts from id 0 under the new scheme.
+- Both exact counts tile the (kind, symbol, ts) index: for each
+  symbol the kind has ever written, the week's rows are counted in
+  one-hour tiles by index-range COUNTs (_count_tile), so every
+  statement's visited set is the tile it counts — never the table,
+  never another week's rows, never a dead band. Two earlier counters
+  died on exactly that distinction. The ts-slice count (retired
+  2026-12-11) put the ts bound behind the symbol column, so the
+  planner could only use the kind prefix and every slice visited the
+  kind's whole live population (quote/2026-W48: its first one-hour
+  slice timed out on every attempt from November 2026 on). The
+  primary-key walk that replaced it (SELECT id, kind, ts WHERE
+  id > cursor ORDER BY id LIMIT n) bounded its work by the rows it
+  RETURNED but not by the dead entries it had to CROSS: the prune's
+  own completed weeks leave deleted-not-yet-vacuumed bands in the id
+  space (~300M rows deleted to date), and a probe starting below a
+  band heap-checks every dead entry in it before it can return a
+  single live row — a crossing that completes pays the cost once
+  (the scan marks the index items dead), but a crossing canceled at
+  the 30s statement timeout banks nothing, so every retry died at
+  the same banked cursor (quote/2026-W48 again, 2026-12-11: five
+  attempts, the failing probe pinned at id 1061286005; daily/
+  2026-W24 died the same way at 1058186135). The tile count's
+  statements cannot cross anything: their index range IS the
+  counted population. The summed count is over exactly the predicate
+  the slice count used (kind + ts in [ws, we) across every symbol —
+  symbol is NOT NULL in the schema, so the per-symbol tiles
+  partition the kind's rows), and the gate loses no strictness.
+  Progress is banked per tile (verify_symbol / verify_tile /
+  verify_total on the verify side, recount_symbol / recount_tile /
+  recount_total on the recount side), so a failed tile still banks
+  a verify_error refusal and burns an attempt exactly as before,
+  but the tiles already counted are not thrown away — the refusal
+  and the re-kick both carry the banked fields, so the next attempt
+  resumes where the failed one stopped. A symbol that appears
+  mid-count, or a row backfilled into an already-counted tile, is
+  the completion recount's problem, exactly as in-flight writes
+  into already-counted slices were for the slice count (the recount
+  re-enumerates symbols from the live table). Banked progress is
+  dropped if the archive record's row count changed since it was
+  banked (a re-archive invalidates it); progress banked by retired
+  counters (ts-slice fields, then id-walk fields) is ignored — the
+  field names differ — so a pre-fix refusal simply recounts from
+  the first tile under the new scheme.
 """
 import hashlib
 import logging
@@ -211,54 +223,136 @@ def _hash_object(client, bucket, key):
     return hasher.hexdigest(), size
 
 
-# Exact counts walk the primary key in bounded probes (see the module
-# note): _COUNT_PROBE rows per statement, the delete walk's probe size.
-_COUNT_PROBE = int(os.environ.get('PRUNE_COUNT_PROBE', '50000'))
+# Exact counts tile the (kind, symbol, ts) index (see the module
+# note): one COUNT per (symbol, _COUNT_WINDOW-second tile of the
+# week), so a statement's visited set is the tile it counts.
+_COUNT_WINDOW = int(os.environ.get('PRUNE_COUNT_WINDOW_SECONDS', '3600'))
 
 
-def _max_event_id(db):
-    """The id-space bound a fresh count walks to: the table's current
-    max id (a PK index probe, instant at any table size)."""
+def _count_tile(db, kind, symbol, lo, hi):
+    """One tile of an exact (kind, ts in [ws, we)) count: the rows of
+    (kind, symbol) with ts in [lo, hi), counted by a single
+    index-range COUNT in its own transaction.
+
+    Both events indexes lead with (kind, symbol, ts), so this range
+    is the one count shape the table serves exactly: the scan visits
+    the tile's own index entries and nothing else — not the kind's
+    population (the retired slice count's failure), not the id space
+    and its dead bands (the retired id walk's failure). The tile
+    population is bounded by the write rate itself (a symbol cannot
+    have written more rows in an hour than the stream produced), so
+    no tile count can outlive the session statement timeout."""
     with db.tx() as c:
-        return c.execute(select(func.max(events.c.id))).scalar() or 0
+        return c.execute(
+            select(func.count()).select_from(events)
+            .where(events.c.kind == kind, events.c.symbol == symbol,
+                   events.c.ts >= lo, events.c.ts < hi)).scalar() or 0
 
 
-def _count_id_chunk(db, kind, ws, we, cursor, end_id):
-    """One bounded chunk of an exact (kind, ts in [ws, we)) count:
-    probe the primary key above cursor (never past end_id) in its own
-    transaction and count matches in Python. Returns (matched,
-    next_cursor, done); done means the id range is exhausted.
-
-    The statement is the delete walk's probe — SELECT id, kind, ts
-    WHERE id > cursor ORDER BY id LIMIT n — the one events-table shape
-    production has proven it can serve at any size, because its work
-    is bounded by the probe, never by the table. The kind + ts-range
-    COUNT it replaces had no servable shape: both events indexes are
-    (kind, symbol, ts), so the ts bound is unreachable behind the
-    symbol column and the planner could only scan the kind prefix —
-    the whole live population of the kind — per slice."""
+def _next_symbol(db, kind, after):
+    """The smallest symbol the kind has ever written that sorts after
+    `after` (the first symbol when after is None), or None when the
+    kind's symbols are exhausted. One bounded probe on the
+    (kind, symbol, ts) index prefix per call."""
+    q = select(func.min(events.c.symbol)).where(events.c.kind == kind)
+    if after is not None:
+        q = q.where(events.c.symbol > after)
     with db.tx() as c:
-        rows = c.execute(
-            select(events.c.id, events.c.kind, events.c.ts)
-            .where(events.c.id > cursor, events.c.id <= end_id)
-            .order_by(events.c.id).limit(_COUNT_PROBE)).all()
-    if not rows:
-        return 0, cursor, True
-    matched = sum(1 for r in rows
-                  if r[1] == kind and ws <= (r[2] or 0) < we)
-    nxt = rows[-1][0]
-    return matched, nxt, len(rows) < _COUNT_PROBE or nxt >= end_id
+        return c.execute(q).scalar()
 
 
-# The completion recount walks the same id chunks. It runs over an id
-# space the delete walk has just emptied, where the kind + ts COUNT
-# died on the production statement timeout even over the emptied range
-# (2026-10-24, see _completion_recount); a PK probe there is as cheap
-# as anywhere else in the id space.
-def _bank_recount(db, kind, pstr, st, cursor, total, end_id):
-    st['recount_next_id'] = cursor
-    st['recount_total'] = total
-    st['recount_end_id'] = end_id
+def _symbol_span(db, kind, symbol, ws, we):
+    """(min_ts, max_ts) of the symbol's rows inside the week, or None
+    when it has none. Two index probes on the (kind, symbol, ts)
+    range; the span bounds which tiles of the week can hold rows for
+    this symbol, so a symbol with no in-week rows costs this one
+    probe instead of a tile per hour."""
+    with db.tx() as c:
+        lo, hi = c.execute(
+            select(func.min(events.c.ts), func.max(events.c.ts))
+            .where(events.c.kind == kind, events.c.symbol == symbol,
+                   events.c.ts >= ws, events.c.ts < we)).first()
+    if lo is None:
+        return None
+    return lo, hi
+
+
+def _advance_count(db, kind, ws, we, pos, bank=None, deadline=None):
+    """Advance an exact (kind, ts in [ws, we)) count over (symbol,
+    tile) cells, in symbol order, tiles in ts order within a symbol.
+
+    pos is {'symbol': str | None, 'tile': int, 'total': int} and is
+    mutated in place; it always names the NEXT tile to count (tile is
+    the tile index within the current symbol, counted from the
+    week's first tile), so banking pos at any moment is a safe resume
+    point — a tile is only ever counted into total after its COUNT
+    has returned. bank, when given, is called with pos after every
+    tile that counted rows and at every symbol boundary. Returns
+    True when the walk is complete, False when the deadline stopped
+    it. A statement that raises propagates with pos still naming the
+    failed tile, so the caller's bank-on-failure keeps every tile
+    completed before it."""
+    n_tiles = int((we - ws + _COUNT_WINDOW - 1) // _COUNT_WINDOW)
+    while True:
+        if pos['symbol'] is None:
+            pos['symbol'] = _next_symbol(db, kind, None)
+            pos['tile'] = 0
+            if pos['symbol'] is None:
+                return True
+        span = _symbol_span(db, kind, pos['symbol'], ws, we)
+        if span is not None:
+            first = int((span[0] - ws) // _COUNT_WINDOW)
+            last = int((span[1] - ws) // _COUNT_WINDOW)
+            tile = max(pos['tile'], first)
+            while tile <= last:
+                pos['tile'] = tile
+                if deadline is not None and time.time() >= deadline:
+                    return False
+                lo = ws + tile * _COUNT_WINDOW
+                n = _count_tile(db, kind, pos['symbol'], lo,
+                                min(we, lo + _COUNT_WINDOW))
+                pos['total'] += n
+                tile += 1
+                pos['tile'] = tile
+                if bank is not None and n:
+                    bank(pos)
+        if deadline is not None and time.time() >= deadline:
+            return False
+        nxt = _next_symbol(db, kind, pos['symbol'])
+        if nxt is None:
+            return True
+        pos['symbol'] = nxt
+        pos['tile'] = 0
+        if bank is not None:
+            bank(pos)
+
+
+# The completion recount walks the same (symbol, tile) cells as the
+# verify count. It runs over a week the delete walk has just emptied:
+# every tile of the week then counts 0, and the walk's statements
+# still visit only the tiles they count — the week's own just-deleted
+# index entries inside its tiles, never the id space's dead bands
+# (the id-walk recount's probes had to cross every band below the
+# week, which is the failure the tile walk exists to retire).
+def _recount_pos(st, n_tiles):
+    """The recount's resume position from prune state, or a fresh one
+    when the banked fields are absent or inconsistent (state banked
+    by retired counters — ts-slice or id-walk fields — simply starts
+    over under the tile scheme)."""
+    symbol, tile, total = (st.get('recount_symbol'),
+                           st.get('recount_tile'),
+                           st.get('recount_total'))
+    if (isinstance(tile, int) and isinstance(total, int)
+            and 0 <= tile <= n_tiles and total >= 0
+            and (tile == 0 or symbol)):
+        return {'symbol': symbol, 'tile': tile, 'total': total}
+    return {'symbol': None, 'tile': 0, 'total': 0}
+
+
+def _bank_recount(db, kind, pstr, st, pos):
+    st['recount_symbol'] = pos['symbol']
+    st['recount_tile'] = pos['tile']
+    st['recount_total'] = pos['total']
     st['updated_at'] = time.time()
     _set_prune_state(db, kind, pstr, st)
 
@@ -277,116 +371,113 @@ def _completion_recount(db, kind, pstr, st, ws, we, deadline):
     deleted == expected and, selection being oldest-week-first,
     blocked the whole prune queue behind it (2026-10-24). The recount
     then moved to banked one-hour slices of the same kind + ts
-    predicate, and now walks the primary key in _count_id_chunk probes
-    (the slice COUNT itself became the failure: it scans the whole
-    live population of the kind per slice — quote/2026-W48's verify).
-    The completed sum is over exactly the same predicate, so the gate
-    loses no strictness; progress is banked in prune state
-    (recount_next_id / recount_total / recount_end_id) after every
-    chunk, bounded by the caller's deadline. A chunk that raises is
-    caught here: the last banked progress stays, recount_error notes
-    the failure, and the caller returns a fielded 'recount_pending' —
-    a recount failure must never escape prune_next or masquerade as
-    the fieldless error body again. State rows banked before this fix
-    carry ts-slice recount fields (recount_next_ts), which the id walk
-    ignores; missing id fields mean a fresh recount from id 0."""
-    cursor = st.get('recount_next_id')
-    total = st.get('recount_total')
-    end_id = st.get('recount_end_id')
-    if (cursor is None or total is None or end_id is None
-            or not 0 <= cursor <= end_id):
-        cursor, total, end_id = 0, 0, _max_event_id(db)
-    done = cursor >= end_id
-    while not done:
-        if time.time() >= deadline:
-            break
-        try:
-            n, cursor, done = _count_id_chunk(
-                db, kind, ws, we, cursor, end_id)
-        except Exception as e:
-            st['recount_error'] = str(e)[:300]
-            break
-        total += n
-        st.pop('recount_error', None)
-        try:
-            _bank_recount(db, kind, pstr, st, cursor, total, end_id)
-        except Exception as e:
-            st['recount_error'] = f'recount bank failed: {e}'[:300]
-            break
-    if done:
-        return total
-    # Pending: bank where the recount stopped (covers the
-    # deadline-before-first-chunk and chunk-failure exits; a no-op
-    # rewrite when the loop already banked this exact point).
+    predicate, then to primary-key probes (whose crossings of the id
+    space's dead bands timed out exactly like the verify's — see the
+    module note), and now walks the same (symbol, tile) cells as the
+    verify count (_advance_count). The completed sum is over exactly
+    the same predicate, so the gate loses no strictness; progress is
+    banked in prune state (recount_symbol / recount_tile /
+    recount_total) as tiles complete, bounded by the caller's
+    deadline. A tile that raises is caught here: the last banked
+    progress stays, recount_error notes the failure, and the caller
+    returns a fielded 'recount_pending' — a recount failure must
+    never escape prune_next or masquerade as the fieldless error
+    body again."""
+    n_tiles = int((we - ws + _COUNT_WINDOW - 1) // _COUNT_WINDOW)
+    pos = _recount_pos(st, n_tiles)
+    done = False
     try:
-        _bank_recount(db, kind, pstr, st, cursor, total, end_id)
+        done = _advance_count(
+            db, kind, ws, we, pos,
+            bank=lambda p: _bank_recount(db, kind, pstr, st, p),
+            deadline=deadline)
+        st.pop('recount_error', None)
+    except Exception as e:
+        st['recount_error'] = str(e)[:300]
+    if done:
+        return pos['total']
+    # Pending: bank where the recount stopped (covers the
+    # deadline-before-first-tile and tile-failure exits; a no-op
+    # rewrite when the walk already banked this exact point).
+    try:
+        _bank_recount(db, kind, pstr, st, pos)
     except Exception:
         pass
     return None
 
 
 # The verify-side twin of the banked recount fields: where the
-# prune-time live count stopped in the id walk (verify_next_id), its
-# running sum (verify_total), and the id bound it is walking to
-# (verify_end_id). They ride through verify_error refusals and verify
-# re-kicks so a retry resumes instead of recounting from id 0; see
+# prune-time live count stopped in the (symbol, tile) walk
+# (verify_symbol / verify_tile), and its running sum (verify_total).
+# They ride through verify_error refusals and verify re-kicks so a
+# retry resumes instead of recounting from the first tile; see
 # _verify_live_count.
-_VERIFY_COUNT_FIELDS = ('verify_next_id', 'verify_total', 'verify_end_id')
+_VERIFY_COUNT_FIELDS = ('verify_symbol', 'verify_tile', 'verify_total')
 
 
-def _bank_verify_count(db, kind, pstr, cursor, total, end_id):
-    st = _prune_states(_all_copy_state(db)).get((kind, pstr), {})
-    st['verify_next_id'] = cursor
-    st['verify_total'] = total
-    st['verify_end_id'] = end_id
+def _bank_verify_count(db, kind, pstr, st, pos):
+    st['verify_symbol'] = pos['symbol']
+    st['verify_tile'] = pos['tile']
+    st['verify_total'] = pos['total']
     st['updated_at'] = time.time()
     _set_prune_state(db, kind, pstr, st)
 
 
+def _verify_pos(st, n_tiles):
+    """The verify count's resume position from prune state, or a
+    fresh one when the banked fields are absent or inconsistent
+    (state banked by retired counters — ts-slice or id-walk fields —
+    simply starts over under the tile scheme)."""
+    symbol, tile, total = (st.get('verify_symbol'),
+                           st.get('verify_tile'),
+                           st.get('verify_total'))
+    if (isinstance(tile, int) and isinstance(total, int)
+            and 0 <= tile <= n_tiles and total >= 0
+            and (tile == 0 or symbol)):
+        return {'symbol': symbol, 'tile': tile, 'total': total}
+    return {'symbol': None, 'tile': 0, 'total': 0}
+
+
 def _verify_live_count(db, kind, pstr, st, ws, we):
     """Exact live count for the prune-time gate, resumable across
-    attempts: bounded primary-key probes (_count_id_chunk) over the
-    whole id space up to a max id captured when the count starts,
-    progress banked in prune state (verify_next_id / verify_total /
-    verify_end_id) after every chunk.
+    attempts: (symbol, tile) index-range COUNTs (_advance_count),
+    progress banked in prune state (verify_symbol / verify_tile /
+    verify_total) as tiles complete.
 
-    The ts-slice count this replaces ran 168 one-hour COUNTs of the
-    kind + ts-range predicate inside one _verify_week call. That
-    predicate has no servable plan on the events table — both indexes
-    are (kind, symbol, ts), so the ts bound sits behind the symbol
-    column and every slice scanned the kind's whole live population —
-    and a slice that died on the statement timeout (quote/2026-W48:
-    its FIRST slice, on every attempt, from November 2026 on) burned
-    an attempt even though the slices already counted stayed banked.
-    The refusal contract is unchanged — a failed chunk raises out of
-    here after banking, the worker banks the same verify_error refusal
-    and burns the same attempt — only the work is no longer repeated
-    and no single statement can outlive the timeout. Chunks are
-    counted exactly once, in id order, so the completed sum is exactly
-    the week's live count; rows inserted above the captured end_id
-    while verification is in flight are the completion recount's
-    problem, not this gate's, exactly as rows written into an
-    already-counted slice were. State banked before this fix carries
-    ts-slice fields (verify_next_ts), which the id walk ignores;
-    missing id fields mean a fresh count from id 0."""
-    cursor = st.get('verify_next_id')
-    total = st.get('verify_total')
-    end_id = st.get('verify_end_id')
-    if (cursor is None or total is None or end_id is None
-            or not 0 <= cursor <= end_id):
-        cursor, total, end_id = 0, 0, _max_event_id(db)
-    while cursor < end_id:
-        try:
-            n, cursor, done = _count_id_chunk(
-                db, kind, ws, we, cursor, end_id)
-        except Exception:
-            _bank_verify_count(db, kind, pstr, cursor, total, end_id)
-            raise
-        total += n
-        _bank_verify_count(db, kind, pstr, cursor, total, end_id)
-        if done:
-            break
-    return total
+    The ts-slice count this gate started with ran 168 one-hour COUNTs
+    of the kind + ts-range predicate inside one _verify_week call.
+    That predicate has no servable plan on the events table — both
+    indexes are (kind, symbol, ts), so the ts bound sits behind the
+    symbol column and every slice scanned the kind's whole live
+    population — and a slice that died on the statement timeout
+    (quote/2026-W48: its FIRST slice, on every attempt, from
+    November 2026 on) burned an attempt even though the slices
+    already counted stayed banked. The primary-key walk that
+    replaced it bounded the rows a probe returned but not the dead
+    entries it had to cross, and died the same death at a banked
+    cursor no retry could pass (quote/2026-W48 again, 2026-12-11 —
+    see the module note). The refusal contract is unchanged — a
+    failed tile raises out of here after banking, the worker banks
+    the same verify_error refusal and burns the same attempt — only
+    the work is no longer repeated and no single statement's visited
+    set exceeds the tile it counts. Tiles are counted exactly once,
+    in (symbol, ts) order, so the completed sum is exactly the
+    week's live count; a symbol that appears mid-count, or a row
+    backfilled into an already-counted tile, is the completion
+    recount's problem, not this gate's, exactly as rows written into
+    an already-counted slice were. State banked before this fix
+    carries retired counters' fields, which the tile walk ignores;
+    missing tile fields mean a fresh count from the first tile."""
+    n_tiles = int((we - ws + _COUNT_WINDOW - 1) // _COUNT_WINDOW)
+    pos = _verify_pos(st, n_tiles)
+    try:
+        _advance_count(
+            db, kind, ws, we, pos,
+            bank=lambda p: _bank_verify_count(db, kind, pstr, st, p))
+    except Exception:
+        _bank_verify_count(db, kind, pstr, st, pos)
+        raise
+    return pos['total']
 
 
 def coverage(db, now=None):
@@ -953,7 +1044,8 @@ def _prune_next_locked(db, client, bucket, now=None, row_budget=50000):
                     'deleted_total': st['deleted'],
                     'expected_rows': st['expected_rows'],
                     'status': st['status'],
-                    'recount_next_id': st.get('recount_next_id'),
+                    'recount_symbol': st.get('recount_symbol'),
+                    'recount_tile': st.get('recount_tile'),
                     'recount_total': st.get('recount_total'),
                     'recount_error': st.get('recount_error')}
         if remaining == 0 and st['deleted'] == st['expected_rows']:

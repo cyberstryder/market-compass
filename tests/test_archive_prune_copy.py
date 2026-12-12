@@ -234,66 +234,70 @@ def test_hash_object_retries_truncated_ranged_reads():
     assert calls['n'] == 2
 
 
-def test_count_probe_default_is_bounded():
-    """The exact counts walk the primary key in probes of this size —
-    the delete walk's probe bound. A regression to an unbounded count
-    (the kind + ts-range COUNT whose every slice scanned the kind's
-    whole live population and died on the statement timeout,
+def test_count_window_default_is_one_hour():
+    """The exact counts tile the week into windows of this size, one
+    index-range COUNT per (symbol, tile) — every statement's visited
+    set is the tile it counts. A regression to an unbounded count
+    shape (the kind + ts-range COUNT whose slices scanned the kind's
+    whole live population, or the id walk whose probes had to cross
+    the id space's dead bands — both died on the statement timeout,
     quote/2026-W48) is what this pin exists to catch."""
-    assert apc._COUNT_PROBE == 50000
+    assert apc._COUNT_WINDOW == 3600
 
 
-def _drive_count(db, kind, ws, we, end_id):
-    """Compose _count_id_chunk the way the gates do: walk from id 0
-    to end_id, summing chunk matches."""
-    cursor, total = 0, 0
-    while True:
-        n, cursor, done = apc._count_id_chunk(db, kind, ws, we,
-                                              cursor, end_id)
-        total += n
-        if done:
-            return total
+def _drive_count(db, kind, ws, we, bank=None):
+    """Compose the tile walk the way the gates do: advance from the
+    first symbol to exhaustion, summing tile counts."""
+    pos = {'symbol': None, 'tile': 0, 'total': 0}
+    assert apc._advance_count(db, kind, ws, we, pos, bank=bank) is True
+    return pos['total']
 
 
-def test_count_id_chunk_sums_exactly_across_chunks(db, monkeypatch):
-    """The week count is a sum of per-chunk counts over the id walk;
-    boundary rows must be counted exactly once, rows of other kinds
-    and rows outside the ts window never."""
-    monkeypatch.setattr(apc, '_COUNT_PROBE', 2)
+def test_count_tile_sums_exactly_across_tiles(db):
+    """The week count is a sum of per-(symbol, tile) counts; boundary
+    rows must be counted exactly once, rows of other kinds and rows
+    outside the ts window never."""
     lo = 1759000000.0
     hi = lo + 3 * 3600
     for ts in (lo, lo + 3599, lo + 3600, hi - 1, hi, lo - 1):
         add_event(db, 'bar', ts)
     add_event(db, 'quote', lo + 60)  # wrong kind inside the window
-    end_id = apc._max_event_id(db)
-    assert _drive_count(db, 'bar', lo, hi, end_id) == 4
-    assert _drive_count(db, 'bar', lo, lo + 3600, end_id) == 2
+    assert _drive_count(db, 'bar', lo, hi) == 4
+    assert _drive_count(db, 'bar', lo, lo + 3600) == 2
 
 
-def test_count_id_chunk_empty_range(db, monkeypatch):
-    """An empty table and a table with no matching rows both count to
-    zero, and a cursor already at the end is immediately done."""
-    monkeypatch.setattr(apc, '_COUNT_PROBE', 2)
+def test_count_tile_empty_range(db):
+    """An empty table and a table with no matching rows both count
+    to zero, and a tile with no rows counts zero."""
     lo = 1759000000.0
-    assert apc._count_id_chunk(db, 'bar', lo, lo + 3600, 0, 0) == (0, 0, True)
+    assert _drive_count(db, 'bar', lo, lo + 3600) == 0
+    assert apc._count_tile(db, 'bar', 'nosuch', lo, lo + 3600) == 0
     add_event(db, 'quote', lo + 60)  # rows exist, none match
-    end_id = apc._max_event_id(db)
-    assert _drive_count(db, 'bar', lo, lo + 3600, end_id) == 0
-    assert apc._count_id_chunk(db, 'bar', lo, lo + 3600,
-                               end_id, end_id) == (0, end_id, True)
+    assert _drive_count(db, 'bar', lo, lo + 3600) == 0
 
 
-def test_count_id_chunk_respects_end_id(db, monkeypatch):
-    """Rows above the captured end_id — inserted after the count
-    started — are not counted in this pass; the completion recount
-    owns them, exactly as in-flight writes were the recount's problem
-    under the slice count."""
-    monkeypatch.setattr(apc, '_COUNT_PROBE', 10)
-    lo = 1759000000.0
-    add_event(db, 'bar', lo + 60)
-    end_id = apc._max_event_id(db)
-    add_event(db, 'bar', lo + 120)  # lands above the captured end_id
-    assert _drive_count(db, 'bar', lo, lo + 3600, end_id) == 1
+def test_count_misses_rows_written_behind_the_walk(db):
+    """A row written mid-count into a position the walk has already
+    passed (here: a new symbol sorting before the walk's current
+    one) is not counted in this pass; the completion recount owns
+    it, exactly as rows above the captured end_id were the
+    recount's problem under the id walk and in-flight writes into
+    counted slices were under the slice count."""
+    ws = 1758499200.0
+    we = ws + 7 * DAY
+    add_event(db, 'bar', ws + 60)
+    add_event(db, 'bar', ws + 120)
+    inserted = {'done': False}
+
+    def bank(pos):
+        if not inserted['done']:
+            inserted['done'] = True
+            # Symbol 'bar<ws+30>' sorts before the symbol the walk
+            # counted first ('bar<ws+60>'): already behind the walk.
+            add_event(db, 'bar', ws + 30)
+
+    assert _drive_count(db, 'bar', ws, we, bank=bank) == 2
+    assert count_kind(db, 'bar') == 3  # the straggler really exists
 
 
 def test_transient_verify_error_is_retried_then_recovers(db, s3, monkeypatch):
@@ -304,16 +308,16 @@ def test_transient_verify_error_is_retried_then_recovers(db, s3, monkeypatch):
     for i in range(3):
         add_event(db, 'bar', ts + i * 60)
     archive_week(db, s3, 'bar', ts, rows=3)
-    real_chunk = apc._count_id_chunk
+    real_tile = apc._count_tile
     calls = {'n': 0}
 
-    def flaky_chunk(db_, kind, ws, we, cursor, end_id):
+    def flaky_tile(db_, kind, symbol, lo, hi):
         calls['n'] += 1
         if calls['n'] == 1:
             raise RuntimeError('canceling statement due to statement timeout')
-        return real_chunk(db_, kind, ws, we, cursor, end_id)
+        return real_tile(db_, kind, symbol, lo, hi)
 
-    monkeypatch.setattr(apc, '_count_id_chunk', flaky_chunk)
+    monkeypatch.setattr(apc, '_count_tile', flaky_tile)
     r1 = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r1['ok'] is False and r1['reason'] == 'verify_error'
     assert count_kind(db, 'bar') == 3  # nothing deleted
@@ -327,10 +331,10 @@ def test_transient_refusal_sticks_after_attempt_cap(db, s3, monkeypatch):
     add_event(db, 'bar', ts)
     archive_week(db, s3, 'bar', ts, rows=1)
 
-    def always_fail(db_, kind, ws, we, cursor, end_id):
+    def always_fail(db_, kind, symbol, lo, hi):
         raise RuntimeError('database is gone')
 
-    monkeypatch.setattr(apc, '_count_id_chunk', always_fail)
+    monkeypatch.setattr(apc, '_count_tile', always_fail)
     for _ in range(apc.MAX_VERIFY_ATTEMPTS):
         r = apc.prune_next(db, s3, BUCKET, now=NOW)
         assert r['ok'] is False and r['reason'] == 'verify_error'
@@ -356,12 +360,12 @@ def test_rearm_rearms_cap_exhausted_retryable_refusal(db, s3, monkeypatch):
     ts = NOW - 400 * DAY
     add_event(db, 'bar', ts)
     pstr = archive_week(db, s3, 'bar', ts, rows=1)
-    real_chunk = apc._count_id_chunk
+    real_tile = apc._count_tile
 
-    def always_fail(db_, kind, ws, we, cursor, end_id):
+    def always_fail(db_, kind, symbol, lo, hi):
         raise RuntimeError('database is gone')
 
-    monkeypatch.setattr(apc, '_count_id_chunk', always_fail)
+    monkeypatch.setattr(apc, '_count_tile', always_fail)
     for _ in range(apc.MAX_VERIFY_ATTEMPTS):
         r = apc.prune_next(db, s3, BUCKET, now=NOW)
         assert r['ok'] is False and r['reason'] == 'verify_error'
@@ -376,7 +380,7 @@ def test_rearm_rearms_cap_exhausted_retryable_refusal(db, s3, monkeypatch):
     assert st['status'] == 'refused' and st['attempts'] == 0
     assert count_kind(db, 'bar') == 1  # re-arm itself deletes nothing
 
-    monkeypatch.setattr(apc, '_count_id_chunk', real_chunk)
+    monkeypatch.setattr(apc, '_count_tile', real_tile)
     r = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r['deleted_this_call'] == 1 and r['status'] == 'done'
     assert count_kind(db, 'bar') == 0
@@ -390,10 +394,10 @@ def test_rearm_after_rearm_refusal_banks_against_fresh_budget(db, s3,
     add_event(db, 'bar', ts)
     pstr = archive_week(db, s3, 'bar', ts, rows=1)
 
-    def always_fail(db_, kind, ws, we, cursor, end_id):
+    def always_fail(db_, kind, symbol, lo, hi):
         raise RuntimeError('still gone')
 
-    monkeypatch.setattr(apc, '_count_id_chunk', always_fail)
+    monkeypatch.setattr(apc, '_count_tile', always_fail)
     for _ in range(apc.MAX_VERIFY_ATTEMPTS):
         apc.prune_next(db, s3, BUCKET, now=NOW)
     assert apc.rearm_verification(db, 'bar', pstr)['action'] == 'rearmed'
@@ -434,17 +438,17 @@ def test_rearm_already_eligible_is_a_noop(db, s3, monkeypatch):
     pstr = archive_week(db, s3, 'bar', ts, rows=1)
 
     def fail_once_factory():
-        real_chunk = apc._count_id_chunk
+        real_tile = apc._count_tile
         calls = {'n': 0}
 
-        def flaky(db_, kind, ws, we, cursor, end_id):
+        def flaky(db_, kind, symbol, lo, hi):
             calls['n'] += 1
             if calls['n'] == 1:
                 raise RuntimeError('one blip')
-            return real_chunk(db_, kind, ws, we, cursor, end_id)
+            return real_tile(db_, kind, symbol, lo, hi)
         return flaky
 
-    monkeypatch.setattr(apc, '_count_id_chunk', fail_once_factory())
+    monkeypatch.setattr(apc, '_count_tile', fail_once_factory())
     r = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r['ok'] is False and r['reason'] == 'verify_error'
     r = apc.rearm_verification(db, 'bar', pstr)
@@ -500,28 +504,32 @@ def test_completion_recount_failure_banks_progress_and_resumes(
     the statement timeout, the exception escaped prune_next into the
     route's fieldless error body, and every retry re-ran the recount
     from zero and banked nothing — the week wedged at 'deleting' with
-    deleted == expected, blocking the whole queue. A chunk failure
+    deleted == expected, blocking the whole queue. A tile failure
     must now surface as a fielded recount_pending with progress
-    banked, and the next call must resume from the banked cursor."""
+    banked, and the next call must resume from the banked tile
+    instead of recounting the tiles already done."""
     ts = NOW - 400 * DAY
     pstr = archive_week(db, s3, 'bar', ts, rows=5)
-    seed_deleting(db, 'bar', pstr, deleted=5, expected=5)  # rows gone
-    # Filler rows of another kind give the recount's id walk something
-    # to traverse (the week's own rows are already deleted).
-    for i in range(5):
-        add_event(db, 'other', ts + i * 60)  # ids 1-5
-    monkeypatch.setattr(apc, '_COUNT_PROBE', 2)
-    real_chunk = apc._count_id_chunk
-    calls = {'n': 0, 'fail': True}
+    ws = apc._week_start(pstr)
+    seed_deleting(db, 'bar', pstr, deleted=5, expected=5)
+    # Three surviving in-week rows (the recount's quarry), each its
+    # own symbol, in tiles 0, 3 and 5 of the week.
+    add_event(db, 'bar', ws + 60)
+    add_event(db, 'bar', ws + 3 * 3600 + 60)
+    add_event(db, 'bar', ws + 5 * 3600 + 60)
+    sym3 = 'bar' + str(ws + 5 * 3600 + 60)
+    real_tile = apc._count_tile
+    calls = {'n': 0, 'fail': True, 'tiles': []}
 
-    def flaky_chunk(db_, kind, ws, we, cursor, end_id):
+    def flaky_tile(db_, kind, symbol, lo, hi):
         calls['n'] += 1
+        calls['tiles'].append((symbol, lo))
         if calls['fail'] and calls['n'] == 3:
             raise RuntimeError(
                 'canceling statement due to statement timeout')
-        return real_chunk(db_, kind, ws, we, cursor, end_id)
+        return real_tile(db_, kind, symbol, lo, hi)
 
-    monkeypatch.setattr(apc, '_count_id_chunk', flaky_chunk)
+    monkeypatch.setattr(apc, '_count_tile', flaky_tile)
     r1 = apc.prune_next(db, s3, BUCKET, now=NOW)  # must not raise
     assert r1['ok'] is True and r1['action'] == 'recount_pending'
     assert r1['kind'] == 'bar' and r1['period'] == pstr
@@ -529,16 +537,25 @@ def test_completion_recount_failure_banks_progress_and_resumes(
     assert 'statement timeout' in r1['recount_error']
     st = apc._prune_states(apc._all_copy_state(db))[('bar', pstr)]
     assert st['status'] == 'deleting'
-    assert st['recount_next_id'] == 4  # two chunks of 2 banked
-    assert st['recount_total'] == 0
+    # The two completed tiles survived the failure: the resume point
+    # is the failed tile (the third symbol's tile 5) and the running
+    # sum holds the two rows they counted.
+    assert st['recount_symbol'] == sym3
+    assert st['recount_tile'] == 5
+    assert st['recount_total'] == 2
     assert 'statement timeout' in st['recount_error']
     calls['fail'] = False
+    calls['tiles'] = []
     r2 = apc.prune_next(db, s3, BUCKET, now=NOW)
-    assert r2['action'] == 'pruned_batch' and r2['status'] == 'done'
-    assert r2['deleted_this_call'] == 0
+    # The resumed recount counted ONLY the failed tile, completed,
+    # and spoke: 3 rows remain, so the week refuses (its strictness
+    # is unchanged) with the exact remaining count.
+    assert calls['tiles'] == [(sym3, ws + 5 * 3600)]
+    assert r2['ok'] is False and r2['status'] == 'refused'
     st = apc._prune_states(apc._all_copy_state(db))[('bar', pstr)]
-    assert st['status'] == 'done'
-    assert apc.prune_status(db)['rows_deleted'] == 5
+    assert st['reason'] == 'final_count_mismatch'
+    assert st['detail'] == {'deleted': 5, 'expected_rows': 5,
+                            'remaining': 3}
 
 
 def test_recount_gets_fresh_budget_when_walk_chases_live_tail(
@@ -708,56 +725,56 @@ def test_nonmatching_probe_banks_cursor(db, s3, monkeypatch):
 
 def test_verify_count_timeout_banks_progress_and_resumes(
         db, s3, monkeypatch):
-    """W42 class (2026-11-12), re-based on the id-walk count
-    (2026-12-11): a count chunk inside the verify gate dies on the
-    statement timeout mid-week. The refusal and the burned attempt are
-    exactly as before, but the chunks already counted stay banked —
-    the retry resumes at the failed chunk's cursor instead of
-    recounting the whole week from zero."""
+    """W42 class (2026-11-12), re-based on the (symbol, tile) count
+    (2026-12-11): a tile inside the verify gate dies on the statement
+    timeout mid-week. The refusal and the burned attempt are exactly
+    as before, but the tiles already counted stay banked — the retry
+    resumes at the failed tile instead of recounting the whole week
+    from the first tile."""
     ts = NOW - 400 * DAY
     ws = apc._week_start(ca._week_str(ts))
-    # Six rows, ids 1-6 in insert order; 'bar' rows at ids 1, 3, 5, 6
-    # are the week's four live rows.
-    add_event(db, 'bar', ws + 60)      # id 1
-    add_event(db, 'other', ws + 60)    # id 2
-    add_event(db, 'bar', ws + 120)     # id 3
-    add_event(db, 'other', ws + 120)   # id 4
-    add_event(db, 'bar', ws + 180)     # id 5
-    add_event(db, 'bar', ws + 240)     # id 6
+    # Six rows; the 'bar' rows (each its own symbol, all in tile 0
+    # of the week) are the week's four live rows.
+    add_event(db, 'bar', ws + 60)
+    add_event(db, 'other', ws + 60)
+    add_event(db, 'bar', ws + 120)
+    add_event(db, 'other', ws + 120)
+    add_event(db, 'bar', ws + 180)
+    add_event(db, 'bar', ws + 240)
     pstr = archive_week(db, s3, 'bar', ts, rows=4)
-    monkeypatch.setattr(apc, '_COUNT_PROBE', 2)
-    real_chunk = apc._count_id_chunk
+    sym3 = 'bar' + str(ws + 180)  # third 'bar' symbol, in walk order
+    real_tile = apc._count_tile
     calls = []
-    fail_at = {'cursor': 4}
+    fail_at = {'symbol': sym3}
 
-    def flaky_chunk(db_, kind, ws_, we_, cursor, end_id):
-        calls.append(cursor)
-        if cursor == fail_at['cursor']:
+    def flaky_tile(db_, kind, symbol, lo, hi):
+        calls.append(symbol)
+        if symbol == fail_at['symbol']:
             raise RuntimeError(
                 'canceling statement due to statement timeout')
-        return real_chunk(db_, kind, ws_, we_, cursor, end_id)
+        return real_tile(db_, kind, symbol, lo, hi)
 
-    monkeypatch.setattr(apc, '_count_id_chunk', flaky_chunk)
+    monkeypatch.setattr(apc, '_count_tile', flaky_tile)
     r1 = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r1['ok'] is False and r1['reason'] == 'verify_error'
     assert count_kind(db, 'bar') == 4  # nothing deleted
     st = apc._prune_states(apc._all_copy_state(db))[('bar', pstr)]
     assert st['status'] == 'refused' and st['attempts'] == 1
-    # The two completed chunks survived the refusal: resume point is
-    # the failed chunk's cursor, and the running sum holds the two
-    # 'bar' rows they covered (ids 1 and 3).
-    assert st['verify_next_id'] == 4
+    # The two completed tiles survived the refusal: the resume point
+    # is the failed tile's symbol, and the running sum holds the two
+    # 'bar' rows they counted.
+    assert st['verify_symbol'] == sym3
     assert st['verify_total'] == 2
 
     calls.clear()
-    fail_at['cursor'] = None  # the timeout was transient
+    fail_at['symbol'] = None  # the timeout was transient
     r2 = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r2['deleted_this_call'] == 4 and r2['status'] == 'done'
-    # The resumed verify count started at the failed chunk's cursor;
-    # the only count that starts at id 0 in this call is the
-    # post-delete completion recount.
-    assert calls[0] == 4
-    assert calls.count(0) == 1
+    # The resumed verify count started at the failed tile's symbol,
+    # counted it and the one after it — and nothing else: the
+    # post-delete recount finds every span empty and never reaches
+    # a tile at all.
+    assert calls == [sym3, 'bar' + str(ws + 240)]
     assert count_kind(db, 'bar') == 0
 
 
@@ -765,40 +782,42 @@ def test_verify_count_progress_dropped_when_archive_record_changes(
         db, s3, monkeypatch):
     """Banked count progress belongs to the archive record it was
     counted against. A re-archive (the progress record's row count
-    changes) invalidates it: the retry recounts from id 0 rather than
-    resuming against the new total."""
+    changes) invalidates it: the retry recounts from the first tile
+    rather than resuming against the new total."""
     ts = NOW - 400 * DAY
     ws = apc._week_start(ca._week_str(ts))
-    add_event(db, 'bar', ws + 60)      # id 1
-    add_event(db, 'other', ws + 60)    # id 2
-    add_event(db, 'bar', ws + 120)     # id 3
+    add_event(db, 'bar', ws + 60)
+    add_event(db, 'other', ws + 60)
+    add_event(db, 'bar', ws + 120)
     pstr = archive_week(db, s3, 'bar', ts, rows=2)
-    monkeypatch.setattr(apc, '_COUNT_PROBE', 2)
-    real_chunk = apc._count_id_chunk
+    sym1 = 'bar' + str(ws + 60)
+    sym2 = 'bar' + str(ws + 120)
+    real_tile = apc._count_tile
     calls = []
-    fail_at = {'cursor': 2}
+    fail_at = {'symbol': sym2}
 
-    def flaky_chunk(db_, kind, ws_, we_, cursor, end_id):
-        calls.append(cursor)
-        if cursor == fail_at['cursor']:
+    def flaky_tile(db_, kind, symbol, lo, hi):
+        calls.append(symbol)
+        if symbol == fail_at['symbol']:
             raise RuntimeError(
                 'canceling statement due to statement timeout')
-        return real_chunk(db_, kind, ws_, we_, cursor, end_id)
+        return real_tile(db_, kind, symbol, lo, hi)
 
-    monkeypatch.setattr(apc, '_count_id_chunk', flaky_chunk)
+    monkeypatch.setattr(apc, '_count_tile', flaky_tile)
     r1 = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r1['ok'] is False and r1['reason'] == 'verify_error'
     st = apc._prune_states(apc._all_copy_state(db))[('bar', pstr)]
-    assert st['verify_next_id'] == 2
+    assert st['verify_symbol'] == sym2
+    assert st['verify_total'] == 1
 
     # Re-archive: a third row lands and the record is rewritten.
     add_event(db, 'bar', ws + 180)
     archive_week(db, s3, 'bar', ts, rows=3)
     calls.clear()
-    fail_at['cursor'] = None
+    fail_at['symbol'] = None
     r2 = apc.prune_next(db, s3, BUCKET, now=NOW)
     assert r2['deleted_this_call'] == 3 and r2['status'] == 'done'
-    assert calls[0] == 0  # recounted from id 0
+    assert calls[0] == sym1  # recounted from the first tile
     assert count_kind(db, 'bar') == 0
 
 

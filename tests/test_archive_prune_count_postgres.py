@@ -1,17 +1,35 @@
 """Large-table repro for the prune exact count (2026-12-11).
 
-Production failure: quote/2026-W48 sat in the prune's refused[] from
-November 2026 on — its verify count (SELECT count(*) WHERE kind =
-'quote' AND ts in a one-hour slice) was canceled by the 30s statement
-timeout on every attempt. Both events indexes are (kind, symbol, ts),
-so the ts bound sits behind the symbol column: with no symbol
-predicate the planner can only use the kind prefix, and every slice
-count had to visit every live row of the kind — for quote, the bulk
-of a 182M-row table — to find one hour's worth.
+Production failure, twice over. First: quote/2026-W48 sat in the
+prune's refused[] from November 2026 on — its verify count (SELECT
+count(*) WHERE kind = 'quote' AND ts in a one-hour slice) was
+canceled by the 30s statement timeout on every attempt. Both events
+indexes are (kind, symbol, ts), so the ts bound sits behind the
+symbol column: with no symbol predicate the planner can only use
+the kind prefix, and every slice count had to visit every live row
+of the kind — for quote, the bulk of a 182M-row table — to find one
+hour's worth.
 
-This test rebuilds that geometry at 1/60th scale on the isolated CI
-Postgres (3M quote rows over three weeks, ~200 symbols, production
-index shape) and proves the three claims the fix rests on:
+The primary-key walk that replaced the slice count bounded the rows
+a probe RETURNED but not the dead entries it had to CROSS: the
+prune's own completed weeks leave deleted-not-yet-vacuumed bands in
+the id space (~300M rows deleted to date), and a probe starting
+below a band heap-checks every dead entry in it before returning a
+single live row. A crossing that completes pays that cost once
+(the scan marks the index items dead for the next one), but a
+crossing canceled at the statement timeout banks nothing — the
+walk's cursor only advances when a probe completes — so every retry
+died at the same banked cursor. quote/2026-W48 again, the day the
+id walk shipped: rearmed, verified for an hour, then refused five
+times with the failing probe pinned at id 1061286005; daily/
+2026-W24 died the same way at 1058186135. The first version of this
+repro missed it because its table was freshly loaded: zero dead
+tuples, so every probe's visited set equaled its returned set.
+
+This test rebuilds both geometries at 1/60th scale on the isolated
+CI Postgres (3M quote rows over three weeks, ~200 symbols,
+production index shape) and proves the claims the tile fix rests
+on:
 
 - the pre-fix slice count, forced to the visit-everything plan
   shape production's planner chose (at this fixture's 200-symbol
@@ -19,16 +37,23 @@ index shape) and proves the three claims the fix rests on:
   tight statement_timeout — and EXPLAIN ANALYZE shows its scan
   physically visiting the kind's whole population to return one
   hour's rows;
-- the probe statement the new counter uses (SELECT id, kind, ts WHERE
-  id > cursor ORDER BY id LIMIT n) is served by the primary-key index;
-- the module's chunked counter returns the week's exact count.
+- on a table carrying a 1M-row dead band (the oldest week DELETEd,
+  autovacuum off, no VACUUM — the state the prune itself leaves
+  behind), the id-walk probe is canceled under a tight timeout
+  before it can cross, and EXPLAIN (ANALYZE, BUFFERS) shows the
+  crossing probe touching several times the pages of the same probe
+  starting inside the live week — its cost is the dead entries
+  crossed, not the rows returned;
+- the tile counter's statements are served by the (kind, symbol,
+  ts) index, and the module's counter returns the week's exact
+  count on BOTH the clean table and the dead-band table.
 
-The timing assertion is deliberately one-sided: the OLD shape is put
-under a 50 ms timeout it cannot meet at this population, while the new
-counter runs under the session's normal limits — the claim is that
-per-statement work is bounded by the probe, not a wall-clock race.
-Runs only where the pg fixture's isolated Postgres is provided (CI);
-skips elsewhere.
+The timing assertions are deliberately one-sided: the BROKEN shapes
+are put under timeouts they cannot meet at these populations, while
+the tile counter runs under the session's normal limits — the claim
+is that per-statement work is bounded by the tile, not a wall-clock
+race. Runs only where the pg fixture's isolated Postgres is
+provided (CI); skips elsewhere.
 """
 import pytest
 from sqlalchemy import text
@@ -115,34 +140,114 @@ def test_old_slice_count_shape_scans_the_whole_kind(big_db):
     assert 'statement timeout' in str(excinfo.value)
 
 
-def test_count_probe_is_served_by_the_primary_key(big_db):
-    with big_db.tx() as c:
-        rows = c.execute(text(
-            'EXPLAIN SELECT id, kind, ts FROM events'
-            ' WHERE id > 1000 AND id <= 3050000'
-            ' ORDER BY id LIMIT 50000')).fetchall()
-    plan = '\n'.join(r[0] for r in rows)
-    assert 'events_pkey' in plan
+@pytest.fixture
+def dead_db(pg):  # noqa: F811
+    """big_db's geometry plus the production condition the first
+    repro missed: the oldest week's 1M quote rows DELETEd with
+    autovacuum off and no VACUUM, leaving a dead band in the id
+    space directly below the target week — the state the prune
+    itself leaves behind after every completed week (~300M rows
+    deleted in production)."""
+    _insert_week(pg, 'a', 'quote', WS - 7 * DAY, QUOTES_PER_WEEK, 7 * DAY)
+    _insert_week(pg, 'b', 'quote', WS, QUOTES_PER_WEEK, 7 * DAY)
+    _insert_week(pg, 'c', 'quote', WS + 7 * DAY, QUOTES_PER_WEEK, 7 * DAY)
+    _insert_week(pg, 'd', 'bar', WS, BARS_IN_WEEK, 7 * DAY)
+    with pg.tx() as c:
+        c.execute(text(
+            'ALTER TABLE events SET (autovacuum_enabled = false)'))
+        c.execute(text(
+            "DELETE FROM events WHERE kind = 'quote'"
+            ' AND ts >= :lo AND ts < :hi'),
+            {'lo': WS - 7 * DAY, 'hi': WS})
+        c.execute(text('ANALYZE events'))
+    return pg
 
 
-def test_chunked_counter_returns_the_exact_week_count(big_db):
-    end_id = apc._max_event_id(big_db)
-    cursor, total = 0, 0
-    while True:
-        n, cursor, done = apc._count_id_chunk(
-            big_db, 'bar', WS, WS + 7 * DAY, cursor, end_id)
-        total += n
-        if done:
-            break
-    assert total == BARS_IN_WEEK
-    # The real gate path: resumable, banked, exact against the archive
-    # record's predicate.
-    live = apc._verify_live_count(big_db, 'quote', ca._week_str(WS),
+def _buffers(plan_json):
+    total = 0
+
+    def walk(node):
+        nonlocal total
+        total += node.get('Shared Hit Blocks', 0)
+        total += node.get('Shared Read Blocks', 0)
+        total += node.get('Local Hit Blocks', 0)
+        total += node.get('Local Read Blocks', 0)
+        for child in node.get('Plans', []):
+            walk(child)
+
+    walk(plan_json[0]['Plan'])
+    return total
+
+
+def _probe_plan(db, cursor):
+    with db.tx() as c:
+        return c.execute(text(
+            'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)'
+            ' SELECT id, kind, ts FROM events'
+            ' WHERE id > :cursor ORDER BY id LIMIT 50000'),
+            {'cursor': cursor}).scalar()
+
+
+def test_id_walk_probe_dies_crossing_the_dead_band(dead_db):
+    """The id walk's failure, reproduced: a probe that must cross
+    the dead band to reach the target week's first live rows.
+
+    The timeout attempt runs FIRST, before any successful crossing:
+    a completed crossing marks the band's index items dead and the
+    next crossing is cheap — which is precisely why production's
+    retries died at one banked cursor (a canceled crossing banks
+    nothing, so the next attempt re-pays the uncrossed remainder
+    from the same cursor until the attempt cap exhausts)."""
+    probe_sql = ('SELECT id, kind, ts FROM events'
+                 ' WHERE id > 0 ORDER BY id LIMIT 50000')
+    with pytest.raises(Exception) as excinfo:
+        with dead_db.tx() as c:
+            c.execute(text("SET LOCAL statement_timeout = '20ms'"))
+            c.execute(text(probe_sql))
+    assert 'statement timeout' in str(excinfo.value)
+    # Mechanism, not just wall-clock: the crossing probe (from below
+    # the band) touches several times the pages of the same probe
+    # starting at the target week's first live row.
+    with dead_db.tx() as c:
+        b_min = c.execute(text(
+            "SELECT min(id) FROM events WHERE key LIKE 'b%'")).scalar()
+    crossing = _probe_plan(dead_db, 0)
+    plan_text = str(crossing)
+    assert 'events_pkey' in plan_text
+    inside = _probe_plan(dead_db, b_min - 1)
+    assert _buffers(crossing) > 3 * _buffers(inside)
+
+
+def test_tile_counter_returns_the_exact_week_count(dead_db):
+    # The real gate path: resumable, banked, exact against the
+    # archive record's predicate — with the dead band in place.
+    live = apc._verify_live_count(dead_db, 'quote', ca._week_str(WS),
                                   {}, WS, WS + 7 * DAY)
     assert live == QUOTES_PER_WEEK
-    with big_db.tx() as c:
+    with dead_db.tx() as c:
         truth = c.execute(text(
             "SELECT count(*) FROM events WHERE kind = 'quote'"
             " AND ts >= :lo AND ts < :hi"),
             {'lo': WS, 'hi': WS + 7 * DAY}).scalar()
     assert truth == QUOTES_PER_WEEK
+
+
+def test_tile_count_is_served_by_the_kind_symbol_index(big_db):
+    with big_db.tx() as c:
+        rows = c.execute(text(
+            'EXPLAIN SELECT count(*) FROM events'
+            " WHERE kind = 'quote' AND symbol = 'S42'"
+            ' AND ts >= :lo AND ts < :hi'),
+            {'lo': WS, 'hi': WS + 3600}).fetchall()
+    plan = '\n'.join(r[0] for r in rows)
+    assert 'events_kind_symbol' in plan
+    assert 'Seq Scan' not in plan
+
+
+def test_tile_counter_returns_the_exact_week_count_clean(big_db):
+    # One tile-shape unit: the fixture's 50k bars spread evenly over
+    # 200 symbols, so S7's week slice is exactly 250 rows.
+    assert apc._count_tile(big_db, 'bar', 'S7', WS, WS + 7 * DAY) == 250
+    live = apc._verify_live_count(big_db, 'quote', ca._week_str(WS),
+                                  {}, WS, WS + 7 * DAY)
+    assert live == QUOTES_PER_WEEK
