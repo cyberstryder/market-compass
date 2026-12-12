@@ -31,6 +31,24 @@ from .gamma_convert import INDEX_TO_FUTURES
 from .vendor_freshness import progress, log_observation
 from .stock_stream import consume as consume_stocks, StockStreamError
 
+def sample_retained(collector,source,retained):
+    """Storage-audit cut 2: with QUOTE_SAMPLE_1HZ_ENABLED on the
+    collector's config, thin the kind='quote' events copy to one row
+    per (source, symbol, source-second) — see compass/quote_sampling.py.
+    Flag off (the default, and the case for the bare-namespace collector
+    stubs in tests) returns the list untouched: the write behavior is
+    byte-identical to before the sampler existed. Module-level because
+    quote_batch is exercised unbound against stub collectors."""
+    if not retained: return retained
+    if not bool(getattr(getattr(collector,'cfg',None),'quote_sample_1hz',False)):
+        return retained
+    sampler=getattr(collector,'_quote_sampler',None)
+    if sampler is None:
+        from .quote_sampling import QuoteSampler
+        sampler=collector._quote_sampler=QuoteSampler()
+    return sampler.filter(source,retained)
+
+
 class FeedError(Exception):
     def __init__(self,message,status_code=None):
         super().__init__(message)
@@ -107,6 +125,10 @@ class Collectors:
         # their buffer observer; iceberg_pass persists its alerts.
         from .iceberg import IcebergDetector
         self.iceberg=IcebergDetector(cfg)
+        # Quote persistence sampler (storage-audit cut 2): inert unless
+        # cfg.quote_sample_1hz — see compass/quote_sampling.py.
+        from .quote_sampling import QuoteSampler
+        self._quote_sampler=QuoteSampler()
 
     async def close(self):
         if self.live: self.live.stop()
@@ -299,7 +321,8 @@ class Collectors:
         q={**q,"source":source,"symbol":symbol,"instrument_id":instrument_id,"received":time.time()}
         with self.db.tx() as c:
             if not self.db.put_quote(c,"quote:"+symbol,q): return
-            if record: self.db.append(c,"quote",source,symbol,q["ts"],q,identity("quote",source,symbol,q["ts"]))
+            if record and sample_retained(self,source,[(symbol,q)]):
+                self.db.append(c,"quote",source,symbol,q["ts"],q,identity("quote",source,symbol,q["ts"]))
 
     def quote_batch(self,source,items):
         """One transaction per socket batch for latest state and sampled history."""
@@ -325,7 +348,7 @@ class Collectors:
                     if record:
                         retained.append((symbol,q))
                 if parallel_source:self.db.put_quotes(c,updates)
-                self.db.append_quotes(c,source,retained)
+                self.db.append_quotes(c,source,sample_retained(self,source,retained))
             # This chunk has committed. Later chunks must not inflate its clock.
             committed_at=time.time()
             receipts.extend((symbol,q,committed_at) for symbol,q in updates)
@@ -349,7 +372,7 @@ class Collectors:
                     changed=True
                     if record:retained.append((symbol,latest))
                 if changed:self.db.put(c,'quote:'+symbol,latest)
-            self.db.append_quotes(c,'databento',retained)
+            self.db.append_quotes(c,'databento',sample_retained(self,'databento',retained))
 
     def bars(self,source,items,kind="bar"):
         items=sorted((row for row in items if row[1] is not None and

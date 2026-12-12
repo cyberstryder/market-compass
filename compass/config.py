@@ -111,6 +111,15 @@ class Config:
     # Trend-Day Watcher shadow book (2026-12-05): default OFF — it arms
     # only when its registration freezes and the build is verified.
     trend_day_watcher: bool = field(default_factory=lambda: env("TREND_DAY_WATCHER_ENABLED","false")=="true")
+    # Quote persistence sampling (storage-audit cut 2, Josh 2026-12-11):
+    # when true, kind='quote' events persist at most one row per
+    # (source, symbol, source-second) — the last presented for that
+    # second (compass/quote_sampling.py). The live stream and the
+    # latest-quote state rows are untouched. Default OFF = today's
+    # persist-every-sample behavior exactly. DO NOT enable before the
+    # 2026-12-16 Stock Sweeps fill-quality verdict read has delivered:
+    # that read consumes the stored episode quotes at full density.
+    quote_sample_1hz: bool = field(default_factory=lambda: env("QUOTE_SAMPLE_1HZ_ENABLED","false")=="true")
     # Call–Put IV-Spread forward accrual shadow book (2026-12-06):
     # default OFF — it arms only when its registration is frozen and
     # the build is production-verified.
