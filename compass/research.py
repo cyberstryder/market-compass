@@ -2,8 +2,16 @@
 
 Source: TraderMatrix's interactive REST reference, inspected 2026-09-13.
 Vendor analytics are evidence, not instructions and not independently proven signals.
+
+Pre-selection capture pass (2026-12-13): on trading days the apex feeds
+for the gamma-capture set are owed one successful write each inside
+09:05-09:35 CT, ahead of the 09:35 Daily Spread selection — see
+_preselection_due. It changes when the existing feeds run, never what
+they compute or who reads them.
 """
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import json
 import time
 import math
@@ -60,6 +68,56 @@ def scheduled_feeds(db, c, cfg, now):
     focus = focus_symbols(db, c, cfg, now, cfg.option_focus)
     return list(FEEDS) + [Feed('apex_'+s, s+' Apex levels', '/gex/'+s+'/apex', 300, 8, 'exposure')
                           for s in focus] + expanded_feeds(Feed, focus)
+
+
+CT = ZoneInfo("America/Chicago")
+
+# The gamma-capture set (Josh, 2026-12-13: "record it on all those
+# stocks going forward") whose flip + magnet evidence the forward
+# flip+magnet test will read. The book's freshness rule is an apex
+# snapshot received within 1800 s of the 09:35 CT selection; the plain
+# rotation starved the apex feeds around the open (the archive census
+# found a fresh-at-selection snapshot on only 4 of 28 mornings), so in
+# the 30 minutes before selection each set symbol is owed one
+# successful apex write, and owed writes preempt the rotation.
+PRESELECTION_SET = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL",
+                    "META", "MSFT", "AMZN", "AMD", "MU")
+PRESELECTION_START_MIN = 9 * 60 + 5    # 09:05 CT
+PRESELECTION_END_MIN = 9 * 60 + 35     # 09:35 CT, the selection instant
+PRESELECTION_RETRY_S = 120             # in-window retry spacing on failure
+
+
+def _preselection_due(feeds, jobs, now):
+    """Apex feeds still owed a successful write in today's pre-selection
+    window, oldest attempt first; [] outside the window, on non-trading
+    days, or once every set symbol has landed. A set symbol the focus
+    rotation does not schedule gets its feed built here, for this pass
+    only — the pass never widens the all-day schedule."""
+    dt = datetime.fromtimestamp(now, CT)
+    minutes = dt.hour * 60 + dt.minute
+    if (dt.weekday() >= 5
+            or not PRESELECTION_START_MIN <= minutes < PRESELECTION_END_MIN):
+        return []
+    if not is_open(now):
+        return []
+    start = dt.replace(hour=9, minute=5, second=0,
+                       microsecond=0).timestamp()
+    by_key = {feed.key: feed for feed in feeds}
+    owed = []
+    for symbol in PRESELECTION_SET:
+        key = 'apex_' + symbol
+        feed = by_key.get(key) or Feed(key, symbol + ' Apex levels',
+                                       '/gex/' + symbol + '/apex', 300, 8,
+                                       'exposure')
+        job = jobs.get('research_job:' + key, {})
+        if (job.get('succeeded_at') or 0) >= start:
+            continue
+        attempted = job.get('attempted_at') or 0
+        if start <= attempted and now - attempted < PRESELECTION_RETRY_S:
+            continue  # tried moments ago and failed; space the retry
+        owed.append((attempted, feed))
+    owed.sort(key=lambda value: value[0])
+    return [feed for _, feed in owed]
 
 
 def observation_time(value, *, index_gamma=False):
@@ -234,18 +292,24 @@ async def collect(collector, now=None):
             # New feeds cycle by priority; established jobs earn bounded lateness.
             rank=(min(elapsed/interval,3) if job else 1)+feed.priority/10
             due.append((rank, -job.get('attempted_at',0), feed))
-        if not due:
-            return None
-        background = [r for r in due if r[2].research_only]
-        foreground = [r for r in due if not r[2].research_only]
-        last = db.get(c, 'research_expanded_budget', {}).get('attempted_at', 0)
-        pool = background if background and now-last >= 30 else foreground
-        if not pool:
-            return None
-        # Oldest attempt first for expansion: short-cadence jobs must not
-        # starve unseen history/detail routes when the request budget is full.
-        feed=max(pool,key=(lambda value:value[1]) if pool is background else
-                 (lambda value:value[:2]))[2]
+        owed = _preselection_due(feeds, jobs, now)
+        if owed:
+            # Pre-selection pass: an owed apex write preempts the
+            # rotation until the set is satisfied.
+            feed = owed[0]
+        else:
+            if not due:
+                return None
+            background = [r for r in due if r[2].research_only]
+            foreground = [r for r in due if not r[2].research_only]
+            last = db.get(c, 'research_expanded_budget', {}).get('attempted_at', 0)
+            pool = background if background and now-last >= 30 else foreground
+            if not pool:
+                return None
+            # Oldest attempt first for expansion: short-cadence jobs must not
+            # starve unseen history/detail routes when the request budget is full.
+            feed=max(pool,key=(lambda value:value[1]) if pool is background else
+                     (lambda value:value[:2]))[2]
         if feed.research_only:
             db.put(c, 'research_expanded_budget', {'attempted_at': now})
         old=db.get(c,'research_job:'+feed.key,{})

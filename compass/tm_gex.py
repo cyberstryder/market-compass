@@ -5,10 +5,17 @@ symbols, converts the levels into futures space at write time via the
 vendor's proxy block, and stamps the context onto futures entries/exits
 and 0DTE shadow rows. MU joined the poll set 2026-12-13 as a single
 name: it has no futures mapping and no consumer — its snapshots only
-accumulate forward flip/magnet history. LOGGING AND CONTEXT ONLY: no
-consumer may gate, rank, block, or alert on this data. The gate before
-any use is the plan's placebo-strike information test on >=20
-accumulated sessions,
+accumulate forward flip/magnet history. The liquid 0DTE candidate set
+(IWM, NVDA, TSLA, AAPL, META, MSFT, AMZN, AMD) joined the same day on
+Josh's word ("record it on all those stocks going forward to see how
+well it works"): every one was verified live against the vendor
+/gex/{s} route before joining — each returns a spot and a gamma flip —
+and like MU they carry no futures mapping and no consumer; their
+snapshots only accumulate forward flip/magnet evidence for a future
+re-run of the flip+magnet test under a new registration. LOGGING AND
+CONTEXT ONLY: no consumer may gate, rank, block, or alert on this
+data. The gate before any use is the plan's placebo-strike information
+test on >=20 accumulated sessions,
 run as a later study — this module only accumulates the evidence.
 
 Vendor framing, adopted verbatim from the plan: the flip is a regime
@@ -16,7 +23,8 @@ boundary, not a level price is drawn toward; walls are where hedging
 concentrates, not price targets.
 
 State:
-- tmgex:<SYM> — latest normalized snapshot for SPX, QQQ, GLD, SPY, MU.
+- tmgex:<SYM> — latest normalized snapshot for SPX, QQQ, GLD, SPY, MU,
+  IWM, NVDA, TSLA, AAPL, META, MSFT, AMZN, AMD.
 - events kind 'tmgex' — append-only 5-minute buckets per symbol during
   the capture windows; this is the forward history the C2 options
   candidate's >=20-session precondition counts.
@@ -26,9 +34,15 @@ State:
   here fakes a crude proxy.
 
 Cadence: one poll per symbol per 300s inside its capture window
-(SPX/QQQ/SPY/MU 03:00-16:45 CT, GLD 00:00-16:45 CT, Mon-Fri) = 5 symbols
-x 12 polls/hour = 1.0 req/min, ~3.3% of the shared 30 req/min
-TraderMatrix budget. The engine drives refresh() outside any tick
+(equities 03:00-16:45 CT, GLD 00:00-16:45 CT, Mon-Fri) = 13 symbols
+x 12 polls/hour = 2.6 req/min. Budget audit (2026-12-13): the engine's
+other TraderMatrix consumer, the hourly intel refresh, adds ~0.05
+req/min; every collector-process TraderMatrix call (research, matrix
+rotation, flow) passes one shared lock that spaces request starts
+2.6 s apart, a hard ~23 req/min ceiling for that whole process. The
+combined worst case stays under the shared 30 req/min vendor budget,
+so every symbol keeps the 300 s cadence — no slower tier was needed.
+The engine drives refresh() outside any tick
 transaction, mirroring _refresh_intel_if_due (2026-10-23 lesson: no
 vendor HTTP inside a tick transaction).
 """
@@ -45,7 +59,8 @@ log = logging.getLogger(__name__)
 CT = ZoneInfo("America/Chicago")
 
 VERSION = "tmgex-v1"
-SYMBOLS = ("SPX", "QQQ", "GLD", "SPY", "MU")
+SYMBOLS = ("SPX", "QQQ", "GLD", "SPY", "MU", "IWM", "NVDA", "TSLA",
+           "AAPL", "META", "MSFT", "AMZN", "AMD")
 POLL_INTERVAL = 300          # seconds between polls of one symbol
 BUCKET_S = 300               # history bucket width (5 minutes)
 STALE_S = 900                # stamps refuse snapshots older than this
@@ -57,7 +72,10 @@ COVERAGE_KEY = "tmgex:coverage"
 # Capture windows in minutes after CT midnight, Mon-Fri. GLD starts at
 # midnight because the MGC survivors trade the Asia/London windows.
 _WINDOWS = {"SPX": (180, 1005), "QQQ": (180, 1005), "SPY": (180, 1005),
-            "MU": (180, 1005), "GLD": (0, 1005)}
+            "MU": (180, 1005), "IWM": (180, 1005), "NVDA": (180, 1005),
+            "TSLA": (180, 1005), "AAPL": (180, 1005), "META": (180, 1005),
+            "MSFT": (180, 1005), "AMZN": (180, 1005), "AMD": (180, 1005),
+            "GLD": (0, 1005)}
 
 # Futures root -> tmgex source symbol. Roots absent here (MCL, CL, YM,
 # M2K, the FX micros, silver) have no vendor GEX proxy: uncovered.

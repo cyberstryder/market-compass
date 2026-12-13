@@ -9,11 +9,17 @@ Pins:
 - refresh(): throttled polls write tmgex:<SYM> state + one append-only
   'tmgex' event per 5-minute bucket; vendor errors are recorded, never
   raised, and never block the other symbols;
-- capture windows (plan: SPX/QQQ/SPY/MU 03:00-16:45 CT, GLD 00:00-16:45);
+- capture windows (plan: equities 03:00-16:45 CT, GLD 00:00-16:45);
 - MU (added 2026-12-13): a single name polled for forward history only —
   normalize() carries its gammaPocket kind and source-space levels, and
   with no vendor futures proxy it gets NO futures mapping, exactly like
   SPY; it appears in no ROOT_SOURCE/coverage entry and no consumer;
+- the liquid 0DTE candidate set (added 2026-12-13: IWM, NVDA, TSLA,
+  AAPL, META, MSFT, AMZN, AMD): vendor-verified /gex shapes — pocket-
+  carrying single names (NVDA/META/AMZN), null-pocket single names
+  (TSLA/AAPL/MSFT/AMD), and IWM, an ETF whose vendor proxy block (RTY)
+  normalize() carries like any other while ROOT_SOURCE still maps no
+  future to it, so nothing can stamp from it;
 - gex_ctx(): futures-space stamps — covered roots only, stale or
   proxy-less snapshots refuse to stamp;
 - shadow_stamps(): the 0DTE measurement fields (SPY flip distance,
@@ -94,9 +100,53 @@ MU_PAYLOAD["data"]["byStrike"] = [
      "callOi": 3100, "putOi": 1400}]
 MU_PAYLOAD["data"]["expirationsUsed"] = ["2026-11-02", "2026-11-04",
                                          "2026-11-06"]
+# Candidate-set shapes as verified live 2026-12-13 (Sunday probe of the
+# vendor route; values are Friday's close snapshot).
+# IWM: an ETF — gammaPocket present but null, and a vendor proxy block
+# (RTY) WITH a ratio. normalize() carries the conversion; no futures
+# root maps to IWM, so no stamp can ever read it.
+IWM_PAYLOAD = _payload(
+    "IWM", 263.30, 273.88, -8.4e8,
+    proxy={"futuresLabel": "RTY", "ratio": 10.046280490117978, "basis": 0,
+           "measuredAt": "2026-12-11T21:00:24.213Z", "source": "live"},
+    walls=[{"strike": 265, "netGEX": -1.2e8, "type": "resistance"},
+           {"strike": 260, "netGEX": 9.4e7, "type": "support"}])
+# Pocket-carrying single names (same shape family as MU).
+NVDA_PAYLOAD = _payload(
+    "NVDA", 127.39, 134.88, 3.1e9,
+    pocket={"kind": "positive_pocket", "label": "Positive Gamma Pocket",
+            "description": "Long gamma while the broad market is short gamma"},
+    walls=[{"strike": 130, "netGEX": 6.2e8, "type": "resistance"},
+           {"strike": 125, "netGEX": 4.4e8, "type": "support"}])
+META_PAYLOAD = _payload(
+    "META", 687.34, 615.93, 5.2e9,
+    pocket={"kind": "positive_pocket", "label": "Positive Gamma Pocket"},
+    walls=[{"strike": 690, "netGEX": 7.7e8, "type": "resistance"}])
+AMZN_PAYLOAD = _payload(
+    "AMZN", 252.39, 249.43, 1.9e9,
+    pocket={"kind": "positive_pocket", "label": "Positive Gamma Pocket"},
+    walls=[{"strike": 255, "netGEX": 3.3e8, "type": "resistance"}])
+# Null-pocket single names: gammaPocket key present, value null, no proxy.
+TSLA_PAYLOAD = _payload(
+    "TSLA", 349.12, 355.0, -2.6e9,
+    walls=[{"strike": 350, "netGEX": -5.1e8, "type": "pin"},
+           {"strike": 340, "netGEX": -3.9e8, "type": "support"}])
+AAPL_PAYLOAD = _payload(
+    "AAPL", 338.65, 342.19, -1.4e9,
+    walls=[{"strike": 340, "netGEX": -2.8e8, "type": "resistance"}])
+MSFT_PAYLOAD = _payload(
+    "MSFT", 439.91, 490.49, -6.8e8,
+    walls=[{"strike": 440, "netGEX": -1.5e8, "type": "pin"}])
+AMD_PAYLOAD = _payload(
+    "AMD", 420.28, 426.62, -9.6e8,
+    walls=[{"strike": 425, "netGEX": -2.1e8, "type": "resistance"}])
 
 PAYLOADS = {"SPX": SPX_PAYLOAD, "QQQ": QQQ_PAYLOAD,
-            "GLD": GLD_PAYLOAD, "SPY": SPY_PAYLOAD, "MU": MU_PAYLOAD}
+            "GLD": GLD_PAYLOAD, "SPY": SPY_PAYLOAD, "MU": MU_PAYLOAD,
+            "IWM": IWM_PAYLOAD, "NVDA": NVDA_PAYLOAD, "TSLA": TSLA_PAYLOAD,
+            "AAPL": AAPL_PAYLOAD, "META": META_PAYLOAD,
+            "MSFT": MSFT_PAYLOAD, "AMZN": AMZN_PAYLOAD, "AMD": AMD_PAYLOAD}
+ALL_SYMBOLS = sorted(PAYLOADS)
 
 
 # ---------------------------------------------------------------- normalize
@@ -146,6 +196,27 @@ def test_normalize_mu_single_name_payload():
     assert row["source_ts"] is not None and row["received"] == MON_10AM
 
 
+def test_normalize_candidate_set_shapes():
+    # Pocket-carrying single name: kind carried, no futures mapping.
+    row = tm_gex.normalize("NVDA", NVDA_PAYLOAD, MON_10AM)
+    assert row["spot"] == 127.39 and row["flip_src"] == 134.88
+    assert row["gamma_pocket"] == "positive_pocket"
+    assert row["flip_fut"] is None and row["walls_fut"] == []
+    # Null-pocket single name: pocket reads None, never a crash.
+    row = tm_gex.normalize("AAPL", AAPL_PAYLOAD, MON_10AM)
+    assert row["spot"] == 338.65 and row["flip_src"] == 342.19
+    assert row["gamma_pocket"] is None and row["bias"] == "short_gamma"
+    assert row["flip_fut"] is None
+    # IWM: the vendor proxy block is carried like any other symbol's,
+    # but no futures root maps to IWM, so the row can never be stamped.
+    row = tm_gex.normalize("IWM", IWM_PAYLOAD, MON_10AM)
+    assert row["proxy_sym"] == "RTY"
+    assert row["flip_fut"] == pytest.approx(273.88 * 10.046280490117978)
+    assert row["gamma_pocket"] is None
+    assert "IWM" not in tm_gex.ROOT_SOURCE.values()
+    assert "IWM" not in tm_gex.COVERAGE["covered"]
+
+
 def test_normalize_rejects_unusable_payloads():
     bad = _payload("SPX", 100.0, 0, -1.0)  # flip missing/zero
     with pytest.raises(ValueError):
@@ -177,6 +248,17 @@ def test_capture_windows():
     assert "MU" in tm_gex.SYMBOLS
     assert "MU" not in tm_gex.ROOT_SOURCE.values()
     assert "MU" not in tm_gex.COVERAGE["covered"]
+    # The whole candidate set rides the same equity window and stays
+    # out of every futures mapping (capture only, no consumer).
+    for sym in ("IWM", "NVDA", "TSLA", "AAPL", "META", "MSFT", "AMZN",
+                "AMD"):
+        assert sym in tm_gex.SYMBOLS
+        assert tm_gex.capture_open(sym, MON_10AM)
+        assert not tm_gex.capture_open(sym, mon_2am)
+        assert not tm_gex.capture_open(sym, sat_10am)
+        assert sym not in tm_gex.ROOT_SOURCE.values()
+        assert sym not in tm_gex.COVERAGE["covered"]
+    assert sorted(tm_gex.SYMBOLS) == ALL_SYMBOLS
 
 
 # ---------------------------------------------------------------- refresh
@@ -189,8 +271,8 @@ def test_refresh_writes_state_buckets_and_throttles(db):
         return PAYLOADS[sym]
 
     out = tm_gex.refresh(db, MON_10AM, fetch_fn=fake)
-    assert sorted(out["polled"]) == ["GLD", "MU", "QQQ", "SPX", "SPY"]
-    assert out["errors"] == {} and len(calls) == 5
+    assert sorted(out["polled"]) == ALL_SYMBOLS
+    assert out["errors"] == {} and len(calls) == len(ALL_SYMBOLS)
     with db.tx() as c:
         row = db.get(c, "tmgex:SPX")
         assert row["flip_fut"] == pytest.approx(7695.04 * 1.0063)
@@ -200,12 +282,15 @@ def test_refresh_writes_state_buckets_and_throttles(db):
         assert mu["spot"] == 412.55 and mu["flip_src"] == 398.20
         assert mu["gamma_pocket"] == "positive_pocket"
         assert len(db.recent(c, "tmgex", "MU")) == 1
+        nvda = db.get(c, "tmgex:NVDA")
+        assert nvda["spot"] == 127.39 and nvda["flip_src"] == 134.88
+        assert len(db.recent(c, "tmgex", "NVDA")) == 1
     # Inside the poll interval: nothing is due, nothing refetched.
     out2 = tm_gex.refresh(db, MON_10AM + 60, fetch_fn=fake)
-    assert out2["due"] == [] and len(calls) == 5
+    assert out2["due"] == [] and len(calls) == len(ALL_SYMBOLS)
     # Next interval: due again, and the new 5-minute bucket appends.
     out3 = tm_gex.refresh(db, MON_10AM + 300, fetch_fn=fake)
-    assert sorted(out3["polled"]) == ["GLD", "MU", "QQQ", "SPX", "SPY"]
+    assert sorted(out3["polled"]) == ALL_SYMBOLS
     with db.tx() as c:
         assert len(db.recent(c, "tmgex", "SPX")) == 2
 
@@ -218,7 +303,7 @@ def test_refresh_records_errors_and_continues(db):
 
     out = tm_gex.refresh(db, MON_10AM, fetch_fn=fake)
     assert out["errors"] == {"QQQ": "RuntimeError"}
-    assert sorted(out["polled"]) == ["GLD", "MU", "SPX", "SPY"]
+    assert sorted(out["polled"]) == [s for s in ALL_SYMBOLS if s != "QQQ"]
     with db.tx() as c:
         assert db.get(c, "tmgex:QQQ") is None
         assert db.get(c, "tmgex:SPX") is not None

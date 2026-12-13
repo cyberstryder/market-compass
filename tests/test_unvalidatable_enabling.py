@@ -230,6 +230,15 @@ def test_research_collect_rotates_to_other_feeds_on_later_turns(db):
             return {'results': [{'symbol': 'SPY',
                                  'detectedAt': '2026-09-14T14:15:00Z'}]}, NOW
         worker.matrix_request = request
+        # NOW (09:15 CT) sits inside the pre-selection window: satisfy
+        # the capture set first so this test exercises the plain
+        # rotation (the pass itself is pinned in
+        # test_research_preselection.py).
+        from compass.research import PRESELECTION_SET
+        with db.tx() as c:
+            for symbol in PRESELECTION_SET:
+                db.put(c, 'research_job:apex_' + symbol,
+                       {'succeeded_at': NOW})
         # Turn 1 serves the background pool (30s expansion budget); the
         # foreground then rotates by rank — apex_SPY (priority 8) sits
         # behind the priority-9/10 feeds, so allow a full rotation.

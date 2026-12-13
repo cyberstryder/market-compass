@@ -230,6 +230,11 @@ def test_research_failure_isolated_and_last_good_snapshot_retained(db):
         with db.tx() as c:
             for feed in scheduled_feeds(db,c,collector.cfg,NOW):
                 if feed.key!='signals': db.put(c,'research_job:'+feed.key,{'attempted_at':NOW})
+            # NOW is 09:15 CT, inside the pre-selection window: satisfy
+            # the capture set so only 'signals' is served (the pass is
+            # pinned in test_research_preselection.py).
+            from compass.research import PRESELECTION_SET
+            for symbol in PRESELECTION_SET: db.put(c,'research_job:apex_'+symbol,{'attempted_at':NOW,'succeeded_at':NOW})
             db.put(c,'research_job:apex_SPY',{'attempted_at':NOW})
             db.put(c,'research:signals',{'source_ts':NOW-60,'data':{'previous':True}})
         async def failure(*args): raise FeedError('HTTP 503',503)
@@ -385,6 +390,11 @@ def test_vendor_research_match_prioritizes_symbol_but_is_not_a_trade(db):
         with db.tx() as c:
             for feed in scheduled_feeds(db,c,collector.cfg,NOW):
                 if feed.key!='signals': db.put(c,'research_job:'+feed.key,{'attempted_at':NOW})
+            # NOW is 09:15 CT, inside the pre-selection window: satisfy
+            # the capture set so only 'signals' is served (the pass is
+            # pinned in test_research_preselection.py).
+            from compass.research import PRESELECTION_SET
+            for symbol in PRESELECTION_SET: db.put(c,'research_job:apex_'+symbol,{'attempted_at':NOW,'succeeded_at':NOW})
             for symbol in ('SPY','TSLA'): db.put(c,'research_job:apex_'+symbol,{'attempted_at':NOW})
         async def request(*args): return {'results':[{'symbol':'TSLA','price':100}]},NOW
         collector.matrix_request=request
