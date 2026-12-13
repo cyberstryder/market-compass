@@ -82,6 +82,11 @@ day_board_push_outbox=Table('day_board_push_outbox_v1',meta,
     Column('created',Float,nullable=False),Column('payload',JSON,nullable=False),
     Column('delivery',JSON,nullable=False))
 Index('day_board_push_pending',day_board_push_outbox.c.status,day_board_push_outbox.c.created)
+daily_spread_push_outbox=Table('daily_spread_push_outbox_v1',meta,
+    Column('id',String(64),primary_key=True),Column('status',String(24),nullable=False),
+    Column('created',Float,nullable=False),Column('payload',JSON,nullable=False),
+    Column('delivery',JSON,nullable=False))
+Index('daily_spread_push_pending',daily_spread_push_outbox.c.status,daily_spread_push_outbox.c.created)
 # Unified push outbox (code-health bundle 3, 2026-10-30): one table for
 # all five push channels, behind Config.push_outbox_unified (default
 # off). Producers write here instead of their per-channel table when the

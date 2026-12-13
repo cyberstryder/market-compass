@@ -1,0 +1,478 @@
+"""Daily Spread paper book (registration frozen 2026-12-13).
+
+Selection (TM GEX vs frozen flip, dead zone, strike rule), the
+5-min-close trigger, liquidation-value exits, P&L accounting and
+the Spy-plays outbox/drainer. All fills are paper against seeded
+quotes — the book's ruler is live bid/ask, never approximated.
+"""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy import select
+
+from compass.store import Store, daily_spread_push_outbox
+from compass.config import Config
+from compass import daily_spread as ds
+
+CT = ZoneInfo("America/Chicago")
+MON = (2026, 12, 14)
+TUE = (2026, 12, 15)
+FRI = (2026, 12, 11)
+
+
+def T(date, hh, mm, ss=0):
+    return datetime(date[0], date[1], date[2], hh, mm, ss,
+                    tzinfo=CT).timestamp()
+
+
+SEL = T(MON, 9, 35)          # selection time, Monday
+EXPIRY = "2026-12-14"
+
+
+def occ(strike, side, expiry=EXPIRY):
+    ymd = expiry.replace("-", "")[2:]
+    return "SPY%s%s%s" % (ymd, "C" if side == "call" else "P",
+                          format(int(strike * 1000), "08d"))
+
+
+@pytest.fixture
+def db(tmp_path):
+    s = Store("sqlite:///" + str(tmp_path / "ds.db"))
+    s.initialize()
+    yield s
+    s.engine.dispose()
+
+
+@pytest.fixture
+def cfg():
+    c = Config(local=True, risk=100)
+    c.daily_spread = True
+    c.daily_spread_webhook = \
+        "https://discord.com/api/webhooks/123456/abcdef"
+    return c
+
+
+def scan(db, cfg, now):
+    with db.tx() as c:
+        return ds.scan(db, c, cfg, now)
+
+
+def get(db, key, default=None):
+    with db.tx() as c:
+        return db.get(c, key, default)
+
+
+def seed_gex(db, now, spot=705.3, flip=710.98, total=-4.8e9, spy=True):
+    with db.tx() as c:
+        if spy:
+            db.put(c, "tmgex:SPY", {
+                "spot": spot, "flip_src": flip, "total_gex": total,
+                "bias": "short_gamma" if total < 0 else "long_gamma",
+                "received": now, "source_ts": now})
+        db.put(c, "tmgex:SPX", {"spot": spot * 10 + 7,
+                                "flip_src": flip * 10,
+                                "received": now, "source_ts": now})
+
+
+def seed_apex(db, now, levels=None):
+    levels = levels if levels is not None else [
+        {"kind": "apex", "price": 700, "score": 100},
+        {"kind": "apex", "price": 712, "score": 95},
+        {"kind": "gamma_flip", "price": 710.98}]
+    with db.tx() as c:
+        db.put(c, "apex:SPY", {"levels": levels, "received": now,
+                               "source_ts": now})
+
+
+def seed_chain(db, lo=690, hi=720):
+    contracts = []
+    for strike in range(lo, hi + 1):
+        for side in ("put", "call"):
+            contracts.append({"symbol": occ(strike, side),
+                              "expiry": EXPIRY, "strike": float(strike),
+                              "type": side})
+    with db.tx() as c:
+        db.put(c, "chain:SPY", {"contracts": contracts})
+
+
+def seed_quote(db, symbol, bid, ask, ts):
+    with db.tx() as c:
+        db.put(c, "quote:" + symbol, {"bid": bid, "ask": ask, "ts": ts})
+
+
+def seed_spread_quotes(db, ts, long_ba=(2.0, 2.2), short_ba=(1.3, 1.5),
+                       side="put", long_strike=705, short_strike=702):
+    seed_quote(db, occ(long_strike, side), long_ba[0], long_ba[1], ts)
+    seed_quote(db, occ(short_strike, side), short_ba[0], short_ba[1], ts)
+
+
+def seed_bars(db, closes, start=SEL):
+    """1-minute bars from `start`, one per minute, flat OHLC at close."""
+    rows = []
+    for i, cl in enumerate(closes):
+        rows.append([start + i * 60, cl, cl + 0.2, cl - 0.2, cl, 1000])
+    with db.tx() as c:
+        db.put(c, "bar_window:SPY", rows)
+
+
+def outbox_rows(db):
+    with db.tx() as c:
+        return [dict(r) for r in c.execute(
+            select(daily_spread_push_outbox)
+            .order_by(daily_spread_push_outbox.c.created)).mappings()]
+
+
+def day_rec(db, date=EXPIRY):
+    return get(db, "daily_spread:day:" + date)
+
+
+def make_plan(db, cfg):
+    """Selection pass with the standard bearish seed."""
+    seed_gex(db, SEL)
+    seed_apex(db, SEL)
+    seed_chain(db)
+    seed_spread_quotes(db, SEL)
+    return scan(db, cfg, SEL)
+
+
+def make_open(db, cfg):
+    """Plan + trigger bar + booking. Entry debit 0.70 (mid)."""
+    make_plan(db, cfg)
+    seed_bars(db, [704.6, 704.2, 704.0, 703.8, 703.5])
+    now = T(MON, 9, 40, 30)
+    seed_spread_quotes(db, now, long_ba=(2.4, 2.6), short_ba=(1.7, 1.9))
+    scan(db, cfg, now)
+    return now
+
+
+# ------------------------------------------------------------- flag --
+
+def test_flag_default_off(db):
+    c = Config(local=True, risk=100)
+    assert c.daily_spread is False
+    assert c.daily_spread_webhook == ""
+    with db.tx() as conn:
+        assert ds.scan(db, conn, c, SEL) == {"ran": False,
+                                             "reason": "disabled"}
+
+
+# -------------------------------------------------------- selection --
+
+def test_selection_bearish(db, cfg):
+    summary = make_plan(db, cfg)
+    assert "morning_post" in summary["actions"]
+    rec = day_rec(db)
+    assert rec["status"] == "pending_trigger"
+    assert rec["side"] == "put"
+    assert rec["long_strike"] == 705 and rec["short_strike"] == 702
+    assert rec["trigger"] == 705
+    assert rec["flip"] == 710.98          # frozen at selection
+    assert rec["magnet"] == {"price": 700, "score": 100}
+    assert rec["debit_est"] == pytest.approx(0.70)
+    assert rec["xsp"]["long"] == 706     # SPX/10 space, same rule
+    rows = outbox_rows(db)
+    assert len(rows) == 1 and rows[0]["status"] == "pending"
+    plan = rows[0]["payload"]["plan"]
+    assert plan["side"] == "put" and plan["long"] == 705
+    msg = ds.format_message(rows[0]["payload"])["content"]
+    assert "buy 705P / sell 702P" in msg
+    assert "PENDING TRIGGER" in msg
+    assert "TP spread value $2.25" in msg
+    assert "stop $0.35" in msg
+    assert "$700 score-100 magnet target" in msg
+    assert "Yesterday" not in msg         # first day ever: no line
+
+
+def test_selection_bullish(db, cfg):
+    seed_gex(db, SEL, spot=715.4, flip=710.98, total=3.1e9)
+    seed_apex(db, SEL, levels=[
+        {"kind": "apex", "price": 720, "score": 88},
+        {"kind": "apex", "price": 700, "score": 100}])
+    seed_chain(db)
+    seed_spread_quotes(db, SEL, side="call", long_strike=716,
+                       short_strike=719)
+    scan(db, cfg, SEL)
+    rec = day_rec(db)
+    assert rec["side"] == "call"
+    assert rec["long_strike"] == 716 and rec["short_strike"] == 719
+    assert rec["trigger"] == 716
+    assert rec["magnet"] == {"price": 720, "score": 88}
+
+
+def test_dead_zone_no_trade(db, cfg):
+    seed_gex(db, SEL, spot=710.5, flip=710.98)
+    seed_apex(db, SEL)
+    seed_chain(db)
+    scan(db, cfg, SEL)
+    rec = day_rec(db)
+    assert rec["status"] == "no_trade" and rec["reason"] == "dead_zone"
+    rows = outbox_rows(db)
+    assert rows[0]["payload"]["plan"] is None
+    msg = ds.format_message(rows[0]["payload"])["content"]
+    assert "No trade today" in msg and "dead zone" in msg
+
+
+def test_stale_gex_waits_then_selects(db, cfg):
+    seed_gex(db, SEL - 2000)              # received 2000s before SEL
+    seed_apex(db, SEL)
+    seed_chain(db)
+    summary = scan(db, cfg, SEL)
+    assert "selection_waiting_data" in summary["actions"]
+    assert day_rec(db) is None
+    seed_gex(db, SEL + 300)
+    seed_spread_quotes(db, SEL + 300)
+    scan(db, cfg, SEL + 300)
+    assert day_rec(db)["status"] == "pending_trigger"
+
+
+def test_selection_window_missed(db, cfg):
+    seed_gex(db, T(MON, 11, 30))
+    summary = scan(db, cfg, T(MON, 11, 30))
+    rec = day_rec(db)
+    assert rec["status"] == "no_trade"
+    assert rec["reason"] == "selection_window_missed"
+
+
+# ---------------------------------------------------------- trigger --
+
+def test_trigger_books_at_mid(db, cfg):
+    make_open(db, cfg)
+    rec = day_rec(db)
+    assert rec["status"] == "open"
+    assert rec["entry"]["debit"] == pytest.approx(0.70)
+    assert rec["entry"]["debit_ask_crossed"] == pytest.approx(0.90)
+    assert rec["trigger_close"] == 703.5
+    kinds = [r["payload"]["type"] for r in outbox_rows(db)]
+    assert kinds == ["morning", "fill"]
+    msg = ds.format_message(outbox_rows(db)[1]["payload"])["content"]
+    assert "booked @ $0.70 debit" in msg
+    assert "ask-crossed debit $0.90" in msg
+
+
+def test_no_trigger_expires(db, cfg):
+    make_plan(db, cfg)
+    seed_bars(db, [706.0] * 30)
+    scan(db, cfg, T(MON, 14, 0))
+    rec = day_rec(db)
+    assert rec["status"] == "expired_no_trigger"
+    assert (get(db, "daily_spread:ledger") or {"trades": 0})["trades"] == 0
+
+
+def test_trigger_unpriced_becomes_data_gap(db, cfg):
+    make_plan(db, cfg)
+    seed_bars(db, [704.6, 704.2, 704.0, 703.8, 703.5])
+    # Selection-time quotes go stale; nothing fresh ever lands.
+    scan(db, cfg, T(MON, 9, 40, 30))
+    rec = day_rec(db)
+    assert rec["status"] == "pending_trigger"
+    assert rec["trigger_close"] == 703.5
+    with db.tx() as c:
+        assert db.get(c, "chain_refresh_request:SPY")
+    scan(db, cfg, T(MON, 14, 0))
+    assert day_rec(db)["status"] == "data_gap"
+    assert (get(db, "daily_spread:ledger") or {"trades": 0})["trades"] == 0
+
+
+# ------------------------------------------------------------- exits --
+
+def test_exit_tp(db, cfg):
+    make_open(db, cfg)
+    now = T(MON, 10, 30)
+    seed_spread_quotes(db, now, long_ba=(4.5, 4.7), short_ba=(1.9, 2.1))
+    scan(db, cfg, now)
+    rec = day_rec(db)
+    assert rec["status"] == "closed"
+    assert rec["exit"]["reason"] == "tp"
+    assert rec["exit"]["value"] == pytest.approx(2.40)
+    assert rec["exit"]["pnl"] == pytest.approx(340.0)
+    led = get(db, "daily_spread:ledger")
+    assert led["trades"] == 1 and led["wins"] == 1
+    assert led["net"] == pytest.approx(340.0)
+    assert led["history"][0]["reason"] == "tp"
+    kinds = [r["payload"]["type"] for r in outbox_rows(db)]
+    assert kinds == ["morning", "fill", "exit"]
+
+
+def test_exit_stop(db, cfg):
+    make_open(db, cfg)
+    now = T(MON, 10, 30)
+    seed_spread_quotes(db, now, long_ba=(1.9, 2.1), short_ba=(1.4, 1.6))
+    scan(db, cfg, now)
+    rec = day_rec(db)
+    assert rec["exit"]["reason"] == "stop"
+    assert rec["exit"]["value"] == pytest.approx(0.30)
+    assert rec["exit"]["pnl"] == pytest.approx(-80.0)
+    led = get(db, "daily_spread:ledger")
+    assert led["losses"] == 1 and led["net"] == pytest.approx(-80.0)
+
+
+def test_exit_invalidation(db, cfg):
+    make_open(db, cfg)
+    # 09:40-09:45 bucket closes at 712, back above the frozen flip.
+    seed_bars(db, [704.6, 704.2, 704.0, 703.8, 703.5,
+                   706.0, 708.0, 710.0, 711.5, 712.0])
+    now = T(MON, 9, 45, 30)
+    seed_spread_quotes(db, now, long_ba=(2.0, 2.2), short_ba=(1.4, 1.6))
+    scan(db, cfg, now)
+    rec = day_rec(db)
+    assert rec["status"] == "closed"
+    assert rec["exit"]["reason"] == "invalidation"
+    assert rec["exit"]["value"] == pytest.approx(0.40)
+    assert rec["exit"]["pnl"] == pytest.approx(-60.0)
+
+
+def test_hard_exit(db, cfg):
+    make_open(db, cfg)
+    now = T(MON, 14, 55)
+    seed_spread_quotes(db, now, long_ba=(2.6, 2.8), short_ba=(1.4, 1.6))
+    scan(db, cfg, now)
+    rec = day_rec(db)
+    assert rec["exit"]["reason"] == "hard_exit"
+    assert rec["exit"]["value"] == pytest.approx(1.00)
+    assert rec["exit"]["pnl"] == pytest.approx(60.0)
+
+
+def test_orphan_position_force_closed(db, cfg):
+    fri = "2026-12-11"
+    with db.tx() as c:
+        db.put(c, "daily_spread:day:" + fri, {
+            "date": fri, "version": ds.VERSION, "status": "open",
+            "side": "put", "expiry": fri, "long_strike": 700,
+            "short_strike": 697, "flip": 705.0,
+            "entry": {"debit": 0.80, "debit_ask_crossed": 0.95,
+                      "at": T(FRI, 10, 0)},
+            "last_liq": 1.20, "last_liq_ts": T(FRI, 14, 0)})
+    make_plan(db, cfg)
+    rec = get(db, "daily_spread:day:" + fri)
+    assert rec["status"] == "closed"
+    assert rec["exit"]["reason"] == "hard_exit_missed"
+    assert rec["exit"]["pnl"] == pytest.approx(80.0)
+    assert get(db, "daily_spread:ledger")["trades"] == 1
+
+
+# --------------------------------------------------------- accounting --
+
+def test_morning_post_reports_yesterday(db, cfg):
+    make_open(db, cfg)
+    now = T(MON, 10, 30)
+    seed_spread_quotes(db, now, long_ba=(4.5, 4.7), short_ba=(1.9, 2.1))
+    scan(db, cfg, now)                    # Monday TP close, +$340
+    tue_sel = T(TUE, 9, 35)
+    seed_gex(db, tue_sel)
+    seed_apex(db, tue_sel)
+    with db.tx() as c:                    # Tuesday chain expiry
+        contracts = []
+        for strike in range(690, 721):
+            for side in ("put", "call"):
+                contracts.append({
+                    "symbol": occ(strike, side, "2026-12-15"),
+                    "expiry": "2026-12-15", "strike": float(strike),
+                    "type": side})
+        db.put(c, "chain:SPY", {"contracts": contracts})
+    seed_quote(db, occ(705, "put", "2026-12-15"), 2.0, 2.2, tue_sel)
+    seed_quote(db, occ(702, "put", "2026-12-15"), 1.3, 1.5, tue_sel)
+    scan(db, cfg, tue_sel)
+    tue_rows = [r for r in outbox_rows(db)
+                if r["payload"].get("date") == "2026-12-15"]
+    assert len(tue_rows) == 1
+    msg = ds.format_message(tue_rows[0]["payload"])["content"]
+    first = msg.split("\n")[0]
+    assert first == "Yesterday's paper: TP, +$340 (2 ct). " \
+                    "Paper total: +$340."
+
+
+def test_ledger_pf_and_halves(db, cfg):
+    led = ds.empty_ledger()
+    led.update({"trades": 2, "wins": 1, "losses": 1, "net": 260.0,
+                "gross_profit": 340.0, "gross_loss": -80.0,
+                "first_trade_date": EXPIRY,
+                "history": [{"date": EXPIRY, "pnl": 340.0,
+                             "reason": "tp"},
+                            {"date": EXPIRY, "pnl": -80.0,
+                             "reason": "stop"}]})
+    assert ds._pf(led) == pytest.approx(4.25)
+    verdict = ds._verdict(led, EXPIRY)
+    assert verdict["halves"] == [340.0, -80.0]
+    assert verdict["early_flag"] is False
+    led["net"] = -1600.0
+    assert ds._verdict(led, EXPIRY)["early_flag"] is True
+
+
+# ------------------------------------------------------------ drainer --
+
+class FakeResp:
+    def __init__(self, status_code, body=None):
+        self.status_code = status_code
+        self._body = body or {}
+
+    def json(self):
+        return self._body
+
+
+class FakeClient:
+    def __init__(self, *resps):
+        self.resps = list(resps)
+        self.calls = []
+
+    def post(self, url, params=None, json=None):
+        self.calls.append((url, params, json))
+        return self.resps.pop(0) if self.resps else FakeResp(200)
+
+
+def test_deliver_one_success(db, cfg):
+    make_plan(db, cfg)
+    client = FakeClient(FakeResp(200))
+    url = cfg.daily_spread_webhook
+    assert ds.deliver_one(db, client, url, now=SEL + 60) is True
+    rows = outbox_rows(db)
+    assert rows[0]["status"] == "delivered"
+    assert client.calls[0][2]["content"].startswith("09:35 CT")
+
+
+def test_deliver_one_429_backoff(db, cfg):
+    make_plan(db, cfg)
+    client = FakeClient(FakeResp(429, {"retry_after": 45}))
+    url = cfg.daily_spread_webhook
+    assert ds.deliver_one(db, client, url, now=SEL + 60) is True
+    rows = outbox_rows(db)
+    assert rows[0]["status"] == "pending"
+    assert rows[0]["delivery"]["next_attempt"] == SEL + 105
+    # Not yet due: a second attempt at the same clock does nothing.
+    assert ds.deliver_one(db, client, url, now=SEL + 60) is False
+
+
+def test_deliver_rejects_bad_url(db, cfg):
+    make_plan(db, cfg)
+    client = FakeClient(FakeResp(200))
+    assert ds.deliver_one(db, client, "https://example.com/x",
+                          now=SEL) is False
+    assert outbox_rows(db)[0]["status"] == "pending"
+
+
+# --------------------------------------------------------- pure rules --
+
+def test_decide_and_strikes():
+    assert ds.decide(705.0, 711.0) == ("put", None)
+    assert ds.decide(712.0, 700.0) == ("call", None)
+    assert ds.decide(711.0, 711.0) == (None, "dead_zone")
+    assert ds.decide(711.5, 711.0) == (None, "dead_zone")
+    strikes = [700.0, 701.0, 702.0, 705.0, 706.0]
+    assert ds.pick_long_strike(strikes, 705.3, "put") == 705.0
+    assert ds.pick_long_strike(strikes, 705.3, "call") == 706.0
+    assert ds.pick_long_strike([], 705.3, "put") == 705.0
+    assert ds.pick_long_strike([], 705.3, "call") == 706.0
+
+
+def test_five_min_bars_alignment():
+    open_ts = T(MON, 8, 30)               # 09:30 ET session open
+    bars = []
+    for i in range(12):
+        bars.append({"ts": open_ts + i * 60, "o": 100 + i,
+                     "h": 101 + i, "l": 99 + i, "c": 100.5 + i})
+    out = ds.five_min_bars(bars, open_ts, open_ts + 3900,
+                           open_ts + 660)
+    assert len(out) == 2                  # third bucket incomplete
+    assert out[0]["start"] == open_ts
+    assert out[0]["c"] == 104.5 and out[0]["h"] == 105
+    assert out[1]["start"] == open_ts + 300

@@ -242,6 +242,12 @@ def create_app(cfg=None):
                 # drainer runs here.
                 from .futures_sweep import run_push as run_futures_sweep_push
                 spawn(lambda: run_futures_sweep_push(db,cfg),'run_futures_sweep_push')
+            if cfg.daily_spread:
+                # Daily Spread paper book (2026-12-13): the book itself
+                # is an engine pre-ICT unit (compass/engine.py); only
+                # its Spy-plays Discord drainer runs here.
+                from .daily_spread import run_push as run_daily_spread_push
+                spawn(lambda: run_daily_spread_push(db,cfg),'run_daily_spread_push')
             if cfg.mym_tom:
                 # MYM Turn-of-Month forward shadow (2026-11-18): the
                 # scorer itself is an engine pre-ICT unit

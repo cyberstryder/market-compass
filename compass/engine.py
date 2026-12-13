@@ -1091,6 +1091,10 @@ class Engine:
         if getattr(self.cfg, 'session_breakout', False):
             from .session_breakout import scan as session_breakout_scan
             session_breakout_summary = self._pre_ict_unit('session_breakout',now,lambda c: session_breakout_scan(self.db,c,self.cfg,now))
+        daily_spread_summary = None
+        if getattr(self.cfg, 'daily_spread', False):
+            from .daily_spread import scan as daily_spread_scan
+            daily_spread_summary = self._pre_ict_unit('daily_spread',now,lambda c: daily_spread_scan(self.db,c,self.cfg,now))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan

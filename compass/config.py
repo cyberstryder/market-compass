@@ -137,6 +137,15 @@ class Config:
     # registration is frozen and the build is production-verified.
     # Tracking only, never sends.
     session_breakout: bool = field(default_factory=lambda: env("SESSION_BREAKOUT_ENABLED","false")=="true")
+    # Daily Spread paper book (2026-12-13): one SPY 3-wide 0DTE
+    # vertical per day, direction from the TraderMatrix GEX snapshot
+    # vs the gamma flip frozen at ~09:35 CT selection, 5-min-close
+    # trigger, exits on liquidation value. Default OFF — it arms
+    # only after the build is production-verified. TRACKING only;
+    # posts go to the Spy-plays webhook, whose URL lives ONLY in
+    # the engine env var below (never in code or state).
+    daily_spread: bool = field(default_factory=lambda: env("DAILY_SPREAD_ENABLED","false")=="true")
+    daily_spread_webhook: str = field(default_factory=lambda: env("DAILY_SPREAD_WEBHOOK_URL",""))
     alpaca_option_stream: bool = field(default_factory=lambda: env("ALPACA_OPTION_STREAM_ENABLED","false")=="true")
     flow_pulse_webhook: str = field(default_factory=lambda: env("DISCORD_FLOW_PULSE_WEBHOOK_URL",""))
     ict_push_enabled: bool = field(default_factory=lambda: env("ICT_PUSH_ENABLED","false")=="true")
