@@ -9,7 +9,11 @@ Pins:
 - refresh(): throttled polls write tmgex:<SYM> state + one append-only
   'tmgex' event per 5-minute bucket; vendor errors are recorded, never
   raised, and never block the other symbols;
-- capture windows (plan: SPX/QQQ/SPY 03:00-16:45 CT, GLD 00:00-16:45);
+- capture windows (plan: SPX/QQQ/SPY/MU 03:00-16:45 CT, GLD 00:00-16:45);
+- MU (added 2026-12-13): a single name polled for forward history only —
+  normalize() carries its gammaPocket kind and source-space levels, and
+  with no vendor futures proxy it gets NO futures mapping, exactly like
+  SPY; it appears in no ROOT_SOURCE/coverage entry and no consumer;
 - gex_ctx(): futures-space stamps — covered roots only, stale or
   proxy-less snapshots refuse to stamp;
 - shadow_stamps(): the 0DTE measurement fields (SPY flip distance,
@@ -73,9 +77,26 @@ GLD_PAYLOAD = _payload(
     walls=[{"strike": 365, "netGEX": -1.87e7, "type": "resistance"}])
 SPY_PAYLOAD = _payload("SPY", 752.15, 745.0, 1.2e10)  # proxy null by design
 USO_PAYLOAD = _payload("USO", 157.0, 161.50, -3.0e8)  # proxy null: no CL map
+# Single-name shape as verified live 2026-12-13: gammaPocket block with
+# kind/label/description, $2.50-spaced strikes, Mon/Wed/Fri expirations,
+# no futures proxy.
+MU_PAYLOAD = _payload(
+    "MU", 412.55, 398.20, 6.4e8,
+    pocket={"kind": "positive_pocket", "label": "Positive Gamma Pocket",
+            "description": "Long gamma while the broad market is short gamma"},
+    walls=[{"strike": 410, "netGEX": 4.9e6, "type": "resistance"},
+           {"strike": 400, "netGEX": 2.5e7, "type": "support"},
+           {"strike": 402.5, "netGEX": 8.1e6, "type": "resistance"}])
+MU_PAYLOAD["data"]["byStrike"] = [
+    {"strike": 410, "callGex": 3.1e6, "putGex": -1.8e6, "netGex": 1.3e6,
+     "callOi": 4200, "putOi": 2600},
+    {"strike": 412.5, "callGex": 2.2e6, "putGex": -9.0e5, "netGex": 1.3e6,
+     "callOi": 3100, "putOi": 1400}]
+MU_PAYLOAD["data"]["expirationsUsed"] = ["2026-11-02", "2026-11-04",
+                                         "2026-11-06"]
 
 PAYLOADS = {"SPX": SPX_PAYLOAD, "QQQ": QQQ_PAYLOAD,
-            "GLD": GLD_PAYLOAD, "SPY": SPY_PAYLOAD}
+            "GLD": GLD_PAYLOAD, "SPY": SPY_PAYLOAD, "MU": MU_PAYLOAD}
 
 
 # ---------------------------------------------------------------- normalize
@@ -107,6 +128,24 @@ def test_normalize_no_proxy_means_no_futures_levels():
     assert row["flip_src"] == 161.50  # source-space flip still logged
 
 
+def test_normalize_mu_single_name_payload():
+    row = tm_gex.normalize("MU", MU_PAYLOAD, MON_10AM)
+    assert row["symbol"] == "MU"
+    assert row["spot"] == 412.55 and row["flip_src"] == 398.20
+    # Single name: the gammaPocket kind is carried (not dropped, no crash).
+    assert row["gamma_pocket"] == "positive_pocket"
+    assert row["bias"] == "long_gamma" and row["total_gex"] == 6.4e8
+    assert row["vendor_regime"] == "Positive Gamma"
+    # No vendor futures proxy -> no futures mapping, like SPY; the
+    # source-space walls are kept, sorted by strike.
+    assert row["proxy_sym"] is None and row["ratio"] is None
+    assert row["flip_fut"] is None and row["walls_fut"] == []
+    assert [w["px"] for w in row["walls"]] == [400, 402.5, 410]
+    assert row["flip_dist_pct"] == pytest.approx(
+        (412.55 - 398.20) / 398.20 * 100, abs=0.01)
+    assert row["source_ts"] is not None and row["received"] == MON_10AM
+
+
 def test_normalize_rejects_unusable_payloads():
     bad = _payload("SPX", 100.0, 0, -1.0)  # flip missing/zero
     with pytest.raises(ValueError):
@@ -130,6 +169,14 @@ def test_capture_windows():
     assert not tm_gex.capture_open("GLD", mon_17pm)   # all stop 16:45
     assert not tm_gex.capture_open("SPX", sat_10am)   # trading days only
     assert not tm_gex.capture_open("USO", MON_10AM)   # not a polled symbol
+    # MU rides the SPY equity window: 03:00-16:45 CT, Mon-Fri.
+    assert tm_gex.capture_open("MU", MON_10AM)
+    assert not tm_gex.capture_open("MU", mon_2am)
+    assert not tm_gex.capture_open("MU", mon_17pm)
+    assert not tm_gex.capture_open("MU", sat_10am)
+    assert "MU" in tm_gex.SYMBOLS
+    assert "MU" not in tm_gex.ROOT_SOURCE.values()
+    assert "MU" not in tm_gex.COVERAGE["covered"]
 
 
 # ---------------------------------------------------------------- refresh
@@ -142,19 +189,23 @@ def test_refresh_writes_state_buckets_and_throttles(db):
         return PAYLOADS[sym]
 
     out = tm_gex.refresh(db, MON_10AM, fetch_fn=fake)
-    assert sorted(out["polled"]) == ["GLD", "QQQ", "SPX", "SPY"]
-    assert out["errors"] == {} and len(calls) == 4
+    assert sorted(out["polled"]) == ["GLD", "MU", "QQQ", "SPX", "SPY"]
+    assert out["errors"] == {} and len(calls) == 5
     with db.tx() as c:
         row = db.get(c, "tmgex:SPX")
         assert row["flip_fut"] == pytest.approx(7695.04 * 1.0063)
         assert len(db.recent(c, "tmgex", "SPX")) == 1
         assert db.get(c, "tmgex:coverage")["uncovered"]["MCL"]
+        mu = db.get(c, "tmgex:MU")
+        assert mu["spot"] == 412.55 and mu["flip_src"] == 398.20
+        assert mu["gamma_pocket"] == "positive_pocket"
+        assert len(db.recent(c, "tmgex", "MU")) == 1
     # Inside the poll interval: nothing is due, nothing refetched.
     out2 = tm_gex.refresh(db, MON_10AM + 60, fetch_fn=fake)
-    assert out2["due"] == [] and len(calls) == 4
+    assert out2["due"] == [] and len(calls) == 5
     # Next interval: due again, and the new 5-minute bucket appends.
     out3 = tm_gex.refresh(db, MON_10AM + 300, fetch_fn=fake)
-    assert sorted(out3["polled"]) == ["GLD", "QQQ", "SPX", "SPY"]
+    assert sorted(out3["polled"]) == ["GLD", "MU", "QQQ", "SPX", "SPY"]
     with db.tx() as c:
         assert len(db.recent(c, "tmgex", "SPX")) == 2
 
@@ -167,7 +218,7 @@ def test_refresh_records_errors_and_continues(db):
 
     out = tm_gex.refresh(db, MON_10AM, fetch_fn=fake)
     assert out["errors"] == {"QQQ": "RuntimeError"}
-    assert sorted(out["polled"]) == ["GLD", "SPX", "SPY"]
+    assert sorted(out["polled"]) == ["GLD", "MU", "SPX", "SPY"]
     with db.tx() as c:
         assert db.get(c, "tmgex:QQQ") is None
         assert db.get(c, "tmgex:SPX") is not None
