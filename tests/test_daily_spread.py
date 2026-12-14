@@ -16,6 +16,7 @@ from compass.config import Config
 from compass import daily_spread as ds
 
 CT = ZoneInfo("America/Chicago")
+SUN = (2026, 12, 13)
 MON = (2026, 12, 14)
 TUE = (2026, 12, 15)
 FRI = (2026, 12, 11)
@@ -232,6 +233,32 @@ def test_selection_window_missed(db, cfg):
     rec = day_rec(db)
     assert rec["status"] == "no_trade"
     assert rec["reason"] == "selection_window_missed"
+
+
+def test_no_record_created_the_night_before(db, cfg):
+    """Regression (2026-12-14 first-morning diagnosis): at Sunday
+    23:00 CT the New York date is already Monday while CT minutes
+    sit past the selection cutoff. The day is anchored to Chicago,
+    so the night scan must create NO Monday record and queue
+    nothing."""
+    summary = scan(db, cfg, T(SUN, 23, 0))
+    assert summary["date"] == "2026-12-13"      # Chicago date, not NY
+    assert day_rec(db) is None                  # no 2026-12-14 record
+    assert get(db, "daily_spread:day:2026-12-13") is None
+    assert outbox_rows(db) == []
+
+
+def test_selection_runs_on_its_own_morning_after_quiet_night(db, cfg):
+    """The night-before scan must not pre-lock the day: Monday's
+    09:35 CT selection still creates the record (Chicago date =
+    expiry) and queues exactly one morning post."""
+    scan(db, cfg, T(SUN, 23, 0))
+    summary = make_plan(db, cfg)
+    assert "morning_post" in summary["actions"]
+    rec = day_rec(db)
+    assert rec["status"] == "pending_trigger"
+    assert rec["date"] == EXPIRY and rec["expiry"] == EXPIRY
+    assert len(outbox_rows(db)) == 1
 
 
 # ---------------------------------------------------------- trigger --

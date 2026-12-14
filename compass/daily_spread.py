@@ -47,7 +47,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import select
 
-from .market import day, number, session
+from .market import number, session
 from .store import daily_spread_push_outbox as outbox, identity
 
 log = logging.getLogger(__name__)
@@ -89,6 +89,17 @@ def _ct(now):
 def _ct_minutes(now):
     dt = _ct(now)
     return dt.hour * 60 + dt.minute
+
+
+def _ct_day(now):
+    """The book's trading day, anchored to Chicago — the same clock as
+    the selection window. market.day() is the NEW YORK date: at 23:00
+    CT it already reads tomorrow while CT minutes sit past the
+    selection cutoff, which pre-locked 2026-12-14's record as a
+    no_trade the night before its morning (first-morning diagnosis,
+    2026-12-14). With the Chicago date, a day record can only be
+    created on its own Chicago morning."""
+    return _ct(now).date().isoformat()
 
 
 def _ct_hhmm(ts):
@@ -870,7 +881,7 @@ def scan(db, c, cfg, now=None):
     if now - (db.get(c, SCANNED_KEY, 0) or 0) < SCAN_THROTTLE:
         return {"ran": False, "reason": "throttled"}
     db.put(c, SCANNED_KEY, now)
-    today = day(now)
+    today = _ct_day(now)
     summary = {"ran": True, "date": today, "actions": []}
     hours = session(today)
     if not hours:
