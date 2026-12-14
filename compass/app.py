@@ -74,6 +74,7 @@ CRON_TOKEN_PATHS = {
     "/api/admin/db-vacuum-full-log",
     "/api/admin/events-export",
     "/api/admin/ice-shadow-export",
+    "/api/admin/predictive-zones-export",
     "/api/admin/survivor-fill-verdict",
     "/api/admin/daily-backfill",
     "/api/admin/smoothers-rescore",
@@ -394,7 +395,7 @@ def create_app(cfg=None):
             supplied=request.headers.get("authorization","")
             if not hmac.compare_digest(supplied.encode(),("Bearer "+cfg.cron_token).encode()):
                 return JSONResponse({"detail":"Invalid or missing cron token"},status_code=401)
-        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
+        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
         # These exact routes enforce independent scoped credentials in their handlers.
         integration=(path=="/hooks/native/morning" or bool(re.fullmatch(r"/hooks/native/morning/[^/]+",path)) or path=="/api/integrations/context" or bool(re.fullmatch(r"/hooks/projects/futures/[^/]+/(mnq|mgc)",path)))
         # 2026-10-23: worker roles (collector/engine) serve ONLY /health.
@@ -1109,6 +1110,59 @@ a{color:#888}</style></head><body>
         except Exception:
             logging.getLogger('uvicorn.error').exception('ice-shadow-export failed')
             return {'ok': False, 'error': 'ICE shadow export failed. Check server logs.'}
+
+    @app.get('/api/admin/predictive-zones-export')
+    def get_predictive_zones_export(arm: str = None, family: str = None,
+                                    symbol: str = None,
+                                    since: float = None,
+                                    until: float = None,
+                                    after_ts: float = None,
+                                    after_id: str = None,
+                                    limit: int = 100):
+        """Paged RAW record reads of the Predictive Zones shadow book
+        (cron-token gated). Added 2026-12-14 (Josh: 'Build the export
+        and list the trades'): the book's records are state rows under
+        shadow:predictive-zones- — not events, excluded from /api/state
+        snapshots — and /api/simple serves only scorecard() aggregates,
+        so the book's figures (and its frozen January verdict) could
+        never be recounted from its own rows. Rows come back exactly
+        as stored; arm (A/C/C2) matches records whose that-arm is
+        closed, family is 'control' or 'v1' (the records' entry_module
+        'control' / 'hypothesis_v1'), since/until window on the
+        record's close timestamp. Record ids are not monotonic, so the
+        cursor is the (ts, id) pair: page by feeding the returned
+        next_after_ts / next_after_id back until both come back null.
+        Page size capped at 200, like events-export. Read-only."""
+        import logging
+        if arm is not None and arm not in ('A', 'C', 'C2'):
+            return JSONResponse({'ok': False, 'error': 'arm must be A, C or C2'}, status_code=400)
+        if family is not None and family not in ('control', 'v1',
+                                                  'hypothesis_v1'):
+            return JSONResponse({'ok': False, 'error': 'family must be control or v1'}, status_code=400)
+        if after_ts is not None and after_ts < 0:
+            return JSONResponse({'ok': False, 'error': 'after_ts must be >= 0'}, status_code=400)
+        if since is not None and since < 0:
+            return JSONResponse({'ok': False, 'error': 'since must be >= 0'}, status_code=400)
+        if until is not None and until < 0:
+            return JSONResponse({'ok': False, 'error': 'until must be >= 0'}, status_code=400)
+        if not 1 <= limit <= 200:
+            return JSONResponse({'ok': False, 'error': 'limit must be 1-200'}, status_code=400)
+        try:
+            from . import predictive_zones
+            with db.tx() as c:
+                rows = predictive_zones.export_records(
+                    db, c, arm=arm, family=family, symbol=symbol,
+                    since=since, until=until, after_ts=after_ts,
+                    after_id=after_id, limit=limit)
+            last = rows[-1] if len(rows) == limit else None
+            return {'ok': True, 'count': len(rows),
+                    'next_after_ts': (predictive_zones._export_ts(last)
+                                      if last else None),
+                    'next_after_id': last['id'] if last else None,
+                    'rows': rows}
+        except Exception:
+            logging.getLogger('uvicorn.error').exception('predictive-zones-export failed')
+            return {'ok': False, 'error': 'Predictive Zones export failed. Check server logs.'}
 
     @app.post('/api/admin/survivor-fill-verdict')
     @app.get('/api/admin/survivor-fill-verdict')

@@ -1160,6 +1160,83 @@ def scorecard(db, c, cfg=None):
     }
 
 
+def _export_ts(rec):
+    """Paging timestamp for one record: its close timestamp when the
+    record is closed, else its entry timestamp (open records have no
+    close to sort by)."""
+    ts = rec.get("closed_at")
+    if ts is None:
+        ts = rec.get("entry_time")
+    return ts or 0
+
+
+def export_records(db, c, arm=None, family=None, symbol=None,
+                   since=None, until=None, after_ts=None, after_id=None,
+                   limit=100):
+    """(ts, id)-cursor-paged RAW record reads for the admin
+    predictive-zones-export endpoint (2026-12-14, Josh: 'Build the
+    export and list the trades'). Until this endpoint, NO HTTP surface
+    at any auth level served this book's rows: the records are state
+    rows under PREFIX (not events), /api/state's snapshots exclude the
+    prefix, and /api/simple serves only scorecard() aggregates — so
+    the book's figures could never be recounted from its own records
+    and its January verdict would have been unrecountable. Rows are
+    returned exactly as stored (every field, unaggregated); the
+    scorecard's scored rule (arm closed, non-data_gap, numeric pnl)
+    is the CALLER's to apply — a reconciliation test pins that the
+    exported rows sum to scorecard()'s per-arm totals. Record ids are
+    date+symbol+bar-ts keys (not monotonic), so the cursor is the
+    (ts, id) pair in ascending order: page by feeding back
+    next_after_ts / next_after_id until both come back null. `ts` is
+    the record's close timestamp (entry timestamp while still open);
+    since/until window on that close timestamp, so open records fall
+    outside any since/until window. family accepts 'control' or 'v1'
+    (records store entry_module 'control' / 'hypothesis_v1'; a
+    missing entry_module reads as control, as in scorecard()).
+    Read-only: the recording path is untouched."""
+    module = None
+    if family is not None:
+        module = V1_MODULE if family in ("v1", V1_MODULE) else CONTROL_MODULE
+    try:
+        records = db.prefix(c, PREFIX)
+    except Exception:
+        records = {}
+    rows = []
+    for key, rec in records.items():
+        if not isinstance(rec, dict):
+            continue
+        if arm is not None:
+            a = (rec.get("arms") or {}).get(arm) or {}
+            if a.get("status") != "closed":
+                continue
+        if module is not None:
+            m = rec.get("entry_module") or CONTROL_MODULE
+            if m not in (CONTROL_MODULE, V1_MODULE):
+                m = CONTROL_MODULE
+            if m != module:
+                continue
+        if symbol is not None and rec.get("symbol") != symbol:
+            continue
+        if since is not None or until is not None:
+            closed_at = rec.get("closed_at")
+            if closed_at is None:
+                continue
+            if since is not None and closed_at < since:
+                continue
+            if until is not None and closed_at > until:
+                continue
+        rows.append((_export_ts(rec), rec.get("id") or key, rec))
+    rows.sort(key=lambda t: (t[0], t[1]))
+    if after_ts is not None:
+        if after_id is not None:
+            rows = [t for t in rows
+                    if t[0] > after_ts
+                    or (t[0] == after_ts and t[1] > after_id)]
+        else:
+            rows = [t for t in rows if t[0] > after_ts]
+    return [rec for _, _, rec in rows[:limit]]
+
+
 # The status row is the engine's attestation that the scan is live:
 # the dashboard's own Config never carries PREDICTIVE_ZONES_ENABLED
 # (the flag is set on the engine service only), so the page must
