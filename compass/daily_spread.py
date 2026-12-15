@@ -27,10 +27,12 @@ the stricter ruler). One SPY vertical debit spread per trading day:
   exit 14:55 CT. Nothing is ever held overnight.
 - Posts go to the Spy-plays Discord webhook (DAILY_SPREAD_WEBHOOK_URL,
   engine env only — never in code or state) through this book's own
-  durable outbox, drained outside the tick: one morning message in
-  his format (yesterday's result + running total first, then today's
-  plan, PENDING TRIGGER until it fills), then fill/exit posts as
-  they happen.
+  durable outbox, drained outside the tick: one morning message —
+  on a selection day, the plan in the TradingView companion script's
+  box format (one labelled line per script input, then the trigger
+  and invalidation in plain words, yesterday's result + running
+  total below; PENDING TRIGGER until it fills); no-trade days keep
+  the short form — then fill/exit posts as they happen.
 
 TRACKING only — paper fills against quoted markets, no orders, no
 sends. Flag: DAILY_SPREAD_ENABLED (default OFF). Verdict (frozen):
@@ -490,25 +492,93 @@ def _plan_payload(rec, last_day, total):
             "spot": rec.get("spot"), "flip": rec.get("flip")}
 
 
+def _plan_post_lines(plan, recap):
+    """The selection post in Daily Spread Plan script-box format
+    (Josh, 2026-12-15): one labelled line per input box of the
+    TradingView companion script, under the exact box labels, so the
+    levels type straight from the alert into the script — no prose
+    to decode. Yesterday's recap moves below the boxes."""
+    side = plan["side"]
+    put = side == "put"
+    opt = "P" if put else "C"
+    flip = plan["flip"]
+    magnet = plan.get("magnet")
+    debit = plan.get("debit")
+    gex = plan.get("total_gex")
+    gamma_txt = ("full negative gamma" if (gex or 0) < 0
+                 else "positive gamma")
+    if magnet:
+        target_txt = "$%g score-%g magnet target" % (
+            magnet["price"], magnet["score"])
+    else:
+        target_txt = "no score magnet on the trade side"
+    lines = [
+        "%s SPY %s SPREAD — PENDING TRIGGER" % (
+            "🔴" if put else "🟢",
+            "BEAR PUT" if put else "BULL CALL"),
+        "",
+        "Type these into the Daily Spread Plan script "
+        "(SPY 5-min chart):",
+        "Direction: %s" % ("Bear Put Spread" if put
+                           else "Bull Call Spread"),
+        "Gamma Flip ($): %s" % _px(flip),
+        # The script reads 0 as "no magnet line" — the honest box
+        # value when the day has no magnet on the trade side.
+        "Magnet Target ($): %g" % (magnet["price"] if magnet else 0),
+        "Trigger Level ($): %g" % plan["trigger"],
+        "Long Strike: %g" % plan["long"],
+        "Short Strike: %g" % plan["short"],
+        "Contracts: %d" % QTY,
+        "Est. Debit ($): %s" % ("%.2f" % debit if debit else "—"),
+        "TP Spread Value ($): %.2f" % TP_VALUE,
+        "Stop (x Debit): %g" % STOP_FRAC,
+        "",
+    ]
+    if put:
+        lines.append(
+            "Trigger: 5-min close below $%g holding. Invalidation: "
+            "reclaim/hold above $%s (the flip)."
+            % (plan["trigger"], _px(flip)))
+        why_txt = "%s below flip, %s" % (gamma_txt, target_txt)
+    else:
+        lines.append(
+            "Trigger: 5-min close above $%g holding. Invalidation: "
+            "lose/hold below $%s (the flip)."
+            % (plan["trigger"], _px(flip)))
+        why_txt = "%s above flip, %s" % (gamma_txt, target_txt)
+    xsp = plan.get("xsp")
+    if xsp:
+        lines.append("XSP twin: buy %g%s / sell %g%s."
+                     % (xsp["long"], opt, xsp["short"], opt))
+    lines.append("Why: %s." % why_txt)
+    if recap:
+        lines.append(recap)
+    lines.append("Paper trade — research only.")
+    return lines
+
+
 def format_message(payload):
     """Discord body for one outbox payload, in his post format."""
     ptype = payload.get("type")
     if ptype == "morning":
-        lines = []
         last = payload.get("last_day")
+        recap = None
         if last:
             if last.get("kind") == "trade":
-                lines.append("Yesterday's paper: %s, %s (2 ct). "
-                             "Paper total: %s."
-                             % (last["label"], _usd(last["pnl"]),
-                                _usd(payload.get("total"))))
+                recap = ("Yesterday's paper: %s, %s (2 ct). "
+                         "Paper total: %s."
+                         % (last["label"], _usd(last["pnl"]),
+                            _usd(payload.get("total"))))
             else:
-                lines.append("Yesterday's paper: %s. Paper total: %s."
-                             % (last["label"],
-                                _usd(payload.get("total"))))
+                recap = ("Yesterday's paper: %s. Paper total: %s."
+                         % (last["label"],
+                            _usd(payload.get("total"))))
         plan = payload.get("plan")
         head = _ct_hhmm(payload.get("at") or time.time())
         if plan is None:
+            lines = []
+            if recap:
+                lines.append(recap)
             reason = payload.get("no_trade_reason")
             why = {"dead_zone": "spot $%s inside the flip dead zone "
                                 "(flip $%s ±0.15%%)"
@@ -525,53 +595,7 @@ def format_message(payload):
                          "%s. Paper trade — research only."
                          % (head, why))
         else:
-            side = plan["side"]
-            word = "bear put" if side == "put" else "bull call"
-            opt = "P" if side == "put" else "C"
-            debit = plan.get("debit")
-            if debit:
-                be = plan["long"] - debit if side == "put" \
-                    else plan["long"] + debit
-                debit_txt = "debit ~$%.2f (2 ct = $%d), BE %.2f" % (
-                    debit, int(round(debit * MULT * QTY)), be)
-                stop_txt = "stop $%.2f" % (STOP_FRAC * debit)
-            else:
-                debit_txt = "debit ~ market at trigger"
-                stop_txt = "stop 0.50× debit"
-            xsp = plan.get("xsp")
-            xsp_txt = " XSP: buy %g%s / sell %g%s." % (
-                xsp["long"], opt, xsp["short"], opt) if xsp else ""
-            magnet = plan.get("magnet")
-            if magnet:
-                magnet_txt = " (toward the $%g magnet)" % magnet["price"]
-                target_txt = "$%g score-%g magnet target" % (
-                    magnet["price"], magnet["score"])
-            else:
-                magnet_txt = ""
-                target_txt = "no score magnet on the trade side"
-            gex = plan.get("total_gex")
-            gamma_txt = ("full negative gamma" if (gex or 0) < 0
-                         else "positive gamma")
-            if side == "put":
-                trig_txt = "5-min close below $%g holding%s" % (
-                    plan["trigger"], magnet_txt)
-                inv_txt = "reclaim/hold above $%s gamma flip" % _px(
-                    plan["flip"])
-                why_txt = "%s below flip, %s" % (gamma_txt, target_txt)
-            else:
-                trig_txt = "5-min close above $%g holding%s" % (
-                    plan["trigger"], magnet_txt)
-                inv_txt = "lose/hold below $%s gamma flip" % _px(
-                    plan["flip"])
-                why_txt = "%s above flip, %s" % (gamma_txt, target_txt)
-            lines.append(
-                "%s — DAILY SPREAD (PAPER) — SPY %s spread: buy %g%s / "
-                "sell %g%s, %s.%s TP spread value $%.2f, %s. Trigger: "
-                "%s. Invalidation: %s. Why: %s. Paper trade — research "
-                "only. — PENDING TRIGGER"
-                % (head, word, plan["long"], opt, plan["short"], opt,
-                   debit_txt, xsp_txt, TP_VALUE, stop_txt, trig_txt,
-                   inv_txt, why_txt))
+            lines = _plan_post_lines(plan, recap)
         content = "\n".join(lines)
     elif ptype == "fill":
         side_word = "bear put" if payload["side"] == "put" \

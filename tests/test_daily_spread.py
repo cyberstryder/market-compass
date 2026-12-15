@@ -177,12 +177,44 @@ def test_selection_bearish(db, cfg):
     plan = rows[0]["payload"]["plan"]
     assert plan["side"] == "put" and plan["long"] == 705
     msg = ds.format_message(rows[0]["payload"])["content"]
-    assert "buy 705P / sell 702P" in msg
+    assert "Long Strike: 705" in msg
+    assert "Short Strike: 702" in msg
     assert "PENDING TRIGGER" in msg
-    assert "TP spread value $2.25" in msg
-    assert "stop $0.35" in msg
+    assert "TP Spread Value ($): 2.25" in msg
+    assert "Stop (x Debit): 0.5" in msg
     assert "$700 score-100 magnet target" in msg
     assert "Yesterday" not in msg         # first day ever: no line
+
+
+def test_selection_post_box_format(db, cfg):
+    """The selection post is the TradingView script's input panel,
+    line for line (Josh, 2026-12-15): every box label, in panel
+    order, carrying the day's exact values — pinned in full."""
+    make_plan(db, cfg)
+    msg = ds.format_message(outbox_rows(db)[0]["payload"])["content"]
+    assert msg == "\n".join([
+        "🔴 SPY BEAR PUT SPREAD — PENDING TRIGGER",
+        "",
+        "Type these into the Daily Spread Plan script "
+        "(SPY 5-min chart):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 710.98",
+        "Magnet Target ($): 700",
+        "Trigger Level ($): 705",
+        "Long Strike: 705",
+        "Short Strike: 702",
+        "Contracts: 2",
+        "Est. Debit ($): 0.70",
+        "TP Spread Value ($): 2.25",
+        "Stop (x Debit): 0.5",
+        "",
+        "Trigger: 5-min close below $705 holding. Invalidation: "
+        "reclaim/hold above $710.98 (the flip).",
+        "XSP twin: buy 706P / sell 703P.",
+        "Why: full negative gamma below flip, "
+        "$700 score-100 magnet target.",
+        "Paper trade — research only.",
+    ])
 
 
 def test_selection_bullish(db, cfg):
@@ -199,6 +231,25 @@ def test_selection_bullish(db, cfg):
     assert rec["long_strike"] == 716 and rec["short_strike"] == 719
     assert rec["trigger"] == 716
     assert rec["magnet"] == {"price": 720, "score": 88}
+    msg = ds.format_message(outbox_rows(db)[0]["payload"])["content"]
+    lines = msg.split("\n")
+    assert lines[0] == "🟢 SPY BULL CALL SPREAD — PENDING TRIGGER"
+    for box in ("Direction: Bull Call Spread",
+                "Gamma Flip ($): 710.98",
+                "Magnet Target ($): 720",
+                "Trigger Level ($): 716",
+                "Long Strike: 716",
+                "Short Strike: 719",
+                "Contracts: 2",
+                "Est. Debit ($): 0.70",
+                "TP Spread Value ($): 2.25",
+                "Stop (x Debit): 0.5"):
+        assert box in lines
+    assert ("Trigger: 5-min close above $716 holding. Invalidation: "
+            "lose/hold below $710.98 (the flip).") in lines
+    assert "XSP twin: buy 717C / sell 720C." in lines
+    assert ("Why: positive gamma above flip, "
+            "$720 score-88 magnet target.") in lines
 
 
 def test_dead_zone_no_trade(db, cfg):
@@ -404,9 +455,15 @@ def test_morning_post_reports_yesterday(db, cfg):
                 if r["payload"].get("date") == "2026-12-15"]
     assert len(tue_rows) == 1
     msg = ds.format_message(tue_rows[0]["payload"])["content"]
-    first = msg.split("\n")[0]
-    assert first == "Yesterday's paper: TP, +$340 (2 ct). " \
-                    "Paper total: +$340."
+    lines = msg.split("\n")
+    # Box format: the header leads; yesterday's recap sits below
+    # the script boxes, above the research-only closer.
+    assert lines[0] == "🔴 SPY BEAR PUT SPREAD — PENDING TRIGGER"
+    recap = "Yesterday's paper: TP, +$340 (2 ct). " \
+            "Paper total: +$340."
+    assert recap in lines
+    assert lines.index(recap) > lines.index("Stop (x Debit): 0.5")
+    assert lines[-1] == "Paper trade — research only."
 
 
 def test_ledger_pf_and_halves(db, cfg):
@@ -454,7 +511,8 @@ def test_deliver_one_success(db, cfg):
     assert ds.deliver_one(db, client, url, now=SEL + 60) is True
     rows = outbox_rows(db)
     assert rows[0]["status"] == "delivered"
-    assert client.calls[0][2]["content"].startswith("09:35 CT")
+    assert client.calls[0][2]["content"].startswith(
+        "🔴 SPY BEAR PUT SPREAD — PENDING TRIGGER")
 
 
 def test_deliver_one_429_backoff(db, cfg):
