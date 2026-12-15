@@ -32,7 +32,10 @@ the stricter ruler). One SPY vertical debit spread per trading day:
   box format (one labelled line per script input, then the trigger
   and invalidation in plain words, yesterday's result + running
   total below; PENDING TRIGGER until it fills); no-trade days keep
-  the short form — then fill/exit posts as they happen.
+  the short form — then a fill post in the same plain style (the
+  booked entry debit first, with the instruction to move it into
+  the script's Est. Debit box — the stop runs off the entry debit,
+  not the selection estimate) and exit posts as they happen.
 
 TRACKING only — paper fills against quoted markets, no orders, no
 sends. Flag: DAILY_SPREAD_ENABLED (default OFF). Verdict (frozen):
@@ -562,6 +565,34 @@ def _plan_post_lines(plan, recap, selected_at):
     return lines
 
 
+def _fill_post_lines(payload):
+    """The fill post in the selection post's plain style (Josh,
+    2026-12-15): the booked debit leads, because it — not the
+    selection estimate — is the number that belongs in the script's
+    Est. Debit box. The book's stop runs off the ENTRY debit priced
+    at the trigger, so the post says to update the box and states
+    the stop that sets."""
+    put = payload["side"] == "put"
+    opt = "P" if put else "C"
+    debit = payload["debit"]
+    return [
+        "FILLED %s — DAILY SPREAD (PAPER) — SPY %s spread %g%s/%g%s"
+        % (_ct_hhmm(payload["at"]),
+           "bear put" if put else "bull call",
+           payload["long"], opt, payload["short"], opt),
+        "Booked debit: $%.2f (2 ct = $%d)"
+        % (debit, int(round(debit * MULT * QTY))),
+        "Update the script's Est. Debit ($) box to %.2f — stop is "
+        "now $%.2f (%.2f x booked debit)"
+        % (debit, STOP_FRAC * debit, STOP_FRAC),
+        "Trigger: 5-min close $%s through $%g at %s"
+        % (_px(payload["trigger_close"]), payload["trigger"],
+           _ct_hhmm(payload["trigger_ts"])),
+        "Ask-crossed debit (sensitivity): $%.2f"
+        % payload["debit_ask_crossed"],
+    ]
+
+
 def format_message(payload):
     """Discord body for one outbox payload, in his post format."""
     ptype = payload.get("type")
@@ -604,19 +635,7 @@ def format_message(payload):
                 plan, recap, payload.get("at") or time.time())
         content = "\n".join(lines)
     elif ptype == "fill":
-        side_word = "bear put" if payload["side"] == "put" \
-            else "bull call"
-        opt = "P" if payload["side"] == "put" else "C"
-        content = (
-            "FILLED %s — DAILY SPREAD (PAPER) — SPY %s spread %g%s/%g%s "
-            "booked @ $%.2f debit (2 ct = $%d) · trigger: 5-min close "
-            "%s through $%g at %s · ask-crossed debit $%.2f (sensitivity)"
-            % (_ct_hhmm(payload["at"]), side_word, payload["long"], opt,
-               payload["short"], opt, payload["debit"],
-               int(round(payload["debit"] * MULT * QTY)),
-               _px(payload["trigger_close"]), payload["trigger"],
-               _ct_hhmm(payload["trigger_ts"]),
-               payload["debit_ask_crossed"]))
+        content = "\n".join(_fill_post_lines(payload))
     elif ptype == "exit":
         side_word = "bear put" if payload["side"] == "put" \
             else "bull call"

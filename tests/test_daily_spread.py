@@ -342,8 +342,47 @@ def test_trigger_books_at_mid(db, cfg):
     kinds = [r["payload"]["type"] for r in outbox_rows(db)]
     assert kinds == ["morning", "fill"]
     msg = ds.format_message(outbox_rows(db)[1]["payload"])["content"]
-    assert "booked @ $0.70 debit" in msg
-    assert "ask-crossed debit $0.90" in msg
+    assert "Booked debit: $0.70 (2 ct = $140)" in msg
+    assert "Ask-crossed debit (sensitivity): $0.90" in msg
+
+
+def test_fill_post_format(db, cfg):
+    """The fill post in the selection post's plain style (Josh,
+    2026-12-15): the booked debit leads, with the explicit
+    instruction to move it into the script's Est. Debit box and
+    the stop that sets (0.50 x the ENTRY debit, not the selection
+    estimate) — pinned in full."""
+    make_open(db, cfg)
+    msg = ds.format_message(outbox_rows(db)[1]["payload"])["content"]
+    assert msg == "\n".join([
+        "FILLED 09:40 CT — DAILY SPREAD (PAPER) — SPY bear put "
+        "spread 705P/702P",
+        "Booked debit: $0.70 (2 ct = $140)",
+        "Update the script's Est. Debit ($) box to 0.70 — stop is "
+        "now $0.35 (0.50 x booked debit)",
+        "Trigger: 5-min close $703.50 through $705 at 09:40 CT",
+        "Ask-crossed debit (sensitivity): $0.90",
+    ])
+
+
+def test_fill_post_format_bullish():
+    """Bullish fill: direction wording and C suffixes follow the
+    day's side; the box-update line carries the booked debit."""
+    payload = {"type": "fill", "date": EXPIRY, "at": T(MON, 9, 45),
+               "side": "call", "long": 716, "short": 719,
+               "debit": 0.90, "debit_ask_crossed": 1.10,
+               "trigger": 716, "trigger_close": 716.42,
+               "trigger_ts": T(MON, 9, 45)}
+    msg = ds.format_message(payload)["content"]
+    assert msg == "\n".join([
+        "FILLED 09:45 CT — DAILY SPREAD (PAPER) — SPY bull call "
+        "spread 716C/719C",
+        "Booked debit: $0.90 (2 ct = $180)",
+        "Update the script's Est. Debit ($) box to 0.90 — stop is "
+        "now $0.45 (0.50 x booked debit)",
+        "Trigger: 5-min close $716.42 through $716 at 09:45 CT",
+        "Ask-crossed debit (sensitivity): $1.10",
+    ])
 
 
 def test_no_trigger_expires(db, cfg):
