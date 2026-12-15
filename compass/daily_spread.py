@@ -492,12 +492,16 @@ def _plan_payload(rec, last_day, total):
             "spot": rec.get("spot"), "flip": rec.get("flip")}
 
 
-def _plan_post_lines(plan, recap):
+def _plan_post_lines(plan, recap, selected_at):
     """The selection post in Daily Spread Plan script-box format
     (Josh, 2026-12-15): one labelled line per input box of the
     TradingView companion script, under the exact box labels, so the
     levels type straight from the alert into the script — no prose
     to decode. Yesterday's recap moves below the boxes."""
+    # The script only judges trigger/invalidation closes at or after
+    # the plan existed; the box carries the day's selection time in
+    # CT as an HHMM integer (935 on a normal day).
+    live_from = int(_ct(selected_at).strftime("%H%M"))
     side = plan["side"]
     put = side == "put"
     opt = "P" if put else "C"
@@ -530,6 +534,7 @@ def _plan_post_lines(plan, recap):
         "Short Strike: %g" % plan["short"],
         "Contracts: %d" % QTY,
         "Est. Debit ($): %s" % ("%.2f" % debit if debit else "—"),
+        "Plan Live From (CT, HHMM): %d" % live_from,
         "TP Spread Value ($): %.2f" % TP_VALUE,
         "Stop (x Debit): %g" % STOP_FRAC,
         "",
@@ -595,7 +600,8 @@ def format_message(payload):
                          "%s. Paper trade — research only."
                          % (head, why))
         else:
-            lines = _plan_post_lines(plan, recap)
+            lines = _plan_post_lines(
+                plan, recap, payload.get("at") or time.time())
         content = "\n".join(lines)
     elif ptype == "fill":
         side_word = "bear put" if payload["side"] == "put" \

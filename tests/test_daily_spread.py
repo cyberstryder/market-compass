@@ -205,6 +205,7 @@ def test_selection_post_box_format(db, cfg):
         "Short Strike: 702",
         "Contracts: 2",
         "Est. Debit ($): 0.70",
+        "Plan Live From (CT, HHMM): 935",
         "TP Spread Value ($): 2.25",
         "Stop (x Debit): 0.5",
         "",
@@ -215,6 +216,22 @@ def test_selection_post_box_format(db, cfg):
         "$700 score-100 magnet target.",
         "Paper trade — research only.",
     ])
+
+
+def test_plan_live_from_uses_actual_selection_time():
+    """A late selection stamps its own CT time as HHMM — the script
+    must not judge closes from before the plan existed."""
+    payload = {
+        "type": "morning", "date": EXPIRY, "at": T(MON, 9, 47),
+        "last_day": None, "total": 0.0,
+        "plan": {"side": "put", "long": 705, "short": 702,
+                 "debit": 0.70, "trigger": 705, "flip": 710.98,
+                 "spot": 705.3, "total_gex": -4.8e9,
+                 "magnet": {"price": 700, "score": 100},
+                 "xsp": {"long": 706, "short": 703}},
+        "no_trade_reason": None, "spot": 705.3, "flip": 710.98}
+    msg = ds.format_message(payload)["content"]
+    assert "Plan Live From (CT, HHMM): 947" in msg.split("\n")
 
 
 def test_selection_bullish(db, cfg):
@@ -242,6 +259,7 @@ def test_selection_bullish(db, cfg):
                 "Short Strike: 719",
                 "Contracts: 2",
                 "Est. Debit ($): 0.70",
+                "Plan Live From (CT, HHMM): 935",
                 "TP Spread Value ($): 2.25",
                 "Stop (x Debit): 0.5"):
         assert box in lines
