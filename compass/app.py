@@ -75,6 +75,7 @@ CRON_TOKEN_PATHS = {
     "/api/admin/events-export",
     "/api/admin/ice-shadow-export",
     "/api/admin/predictive-zones-export",
+    "/api/admin/scanner-tm-ab-export",
     "/api/admin/survivor-fill-verdict",
     "/api/admin/daily-backfill",
     "/api/admin/smoothers-rescore",
@@ -395,7 +396,7 @@ def create_app(cfg=None):
             supplied=request.headers.get("authorization","")
             if not hmac.compare_digest(supplied.encode(),("Bearer "+cfg.cron_token).encode()):
                 return JSONResponse({"detail":"Invalid or missing cron token"},status_code=401)
-        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
+        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/scanner-tm-ab-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
         # These exact routes enforce independent scoped credentials in their handlers.
         integration=(path=="/hooks/native/morning" or bool(re.fullmatch(r"/hooks/native/morning/[^/]+",path)) or path=="/api/integrations/context" or bool(re.fullmatch(r"/hooks/projects/futures/[^/]+/(mnq|mgc)",path)))
         # 2026-10-23: worker roles (collector/engine) serve ONLY /health.
@@ -1163,6 +1164,42 @@ a{color:#888}</style></head><body>
         except Exception:
             logging.getLogger('uvicorn.error').exception('predictive-zones-export failed')
             return {'ok': False, 'error': 'Predictive Zones export failed. Check server logs.'}
+
+    @app.get('/api/admin/scanner-tm-ab-export')
+    def get_scanner_tm_ab_export(since: float = None,
+                                 after_started: float = None,
+                                 after_id: str = None,
+                                 limit: int = 100):
+        """Paged RAW trial reads for the Scanner x TM A/B shadow
+        (cron-token gated; registration 2026-12-14). The arms' records
+        are setup-study trial payloads — B trials emit no events by
+        design (alerted=False), so no events surface can recount them;
+        this export is the readout's read path. Rows come back exactly
+        as stored for every trial on a TM-covered symbol, in
+        (started, id) order; page by feeding next_after_started /
+        next_after_id back until both come back null. Page size capped
+        at 200, like the sibling exports. Read-only."""
+        import logging
+        if since is not None and since < 0:
+            return JSONResponse({'ok': False, 'error': 'since must be >= 0'}, status_code=400)
+        if after_started is not None and after_started < 0:
+            return JSONResponse({'ok': False, 'error': 'after_started must be >= 0'}, status_code=400)
+        if not 1 <= limit <= 200:
+            return JSONResponse({'ok': False, 'error': 'limit must be 1-200'}, status_code=400)
+        try:
+            from .setup_study import export_tm_ab
+            with db.tx() as c:
+                rows = export_tm_ab(c, since=since,
+                                    after_started=after_started,
+                                    after_id=after_id, limit=limit)
+            last = rows[-1] if len(rows) == limit else None
+            return {'ok': True, 'count': len(rows),
+                    'next_after_started': last['started'] if last else None,
+                    'next_after_id': last['id'] if last else None,
+                    'rows': rows}
+        except Exception:
+            logging.getLogger('uvicorn.error').exception('scanner-tm-ab-export failed')
+            return {'ok': False, 'error': 'Scanner TM A/B export failed. Check server logs.'}
 
     @app.post('/api/admin/survivor-fill-verdict')
     @app.get('/api/admin/survivor-fill-verdict')

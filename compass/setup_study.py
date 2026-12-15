@@ -6,8 +6,9 @@ separate experiments, not a realizable account equity curve. Only observations
 received after activation may open a trial; missing paths are not reconstructed.
 """
 import time
-from sqlalchemy import Table, Column, String, Float, JSON, Index, select, update
+from sqlalchemy import Table, Column, String, Float, JSON, Index, select, update, and_, or_
 from .store import meta, identity
+from .scanner_tm_ab import COVERED as TM_AB_COVERED
 from .market import fresh, number, session, day, CT
 from datetime import datetime
 from .futures import futures_session, research_session
@@ -35,7 +36,8 @@ class SetupStudy:
         self.db, self.cfg = db, cfg
         self.clock = clock
 
-    def start(self, c, signal, now, spec, alerted=True, primary=True):
+    def start(self, c, signal, now, spec, alerted=True, primary=True,
+              tm_stamp=None, tm_arm=None, bracket_override=None):
         if not self.cfg.setup_study or spec['asset'] not in ('future', 'stock', 'option') or signal.get('track') == 'swing':
             return None
         if spec['asset']=='option' and not (signal.get('strategy','').startswith('0dte-') or signal.get('strategy','').startswith('swing-')):
@@ -72,6 +74,27 @@ class SetupStudy:
             try:
                 prices = bracket(signal, q, spec)
                 entry,stop,target = (prices[k] for k in ('entry','stop','target'))
+                if bracket_override is not None:
+                    # Scanner x TM B2 construction (registration
+                    # 2026-12-14): stop/target come from the TM record
+                    # (flip / magnet), entry stays A's basis. Geometry
+                    # is validated against the live quote exactly as
+                    # bracket() validates its own: a degenerate or
+                    # already-invalidated construction is an excluded
+                    # trial with its cause, never a repaired bracket.
+                    o_stop = number(bracket_override.get('stop'))
+                    o_target = number(bracket_override.get('target'))
+                    if o_stop is None or o_target is None:
+                        raise ValueError('TM construction levels are not numeric')
+                    o_stop = tick_price(o_stop, spec['tick'], not long)
+                    o_target = tick_price(o_target, spec['tick'], long)
+                    if long and not (o_stop < entry < o_target and q['bid'] > o_stop):
+                        raise ValueError('TM construction bracket invalid or already invalidated')
+                    if not long and not (o_stop > entry > o_target and q['ask'] < o_stop):
+                        raise ValueError('TM construction bracket invalid or already invalidated')
+                    stop, target = o_stop, o_target
+                    prices = {**prices, 'stop': stop, 'target': target,
+                              'distance': (entry-stop)*(1 if long else -1)}
                 if spec['asset']=='option':
                     # A long option's worst case is the premium paid, not the
                     # modeled stop distance: a full premium loss must read as
@@ -93,6 +116,14 @@ class SetupStudy:
             'last_quote_ts':q['ts'] if fresh(q, now) else None, 'samples':0, 'max_gap_seconds':0,
             'mfe_r':0, 'mae_r':0, 'pnl':None, 'r_multiple':None,
             'basis':'Independent one-unit trial; sampled executable quotes, one adverse entry/stop tick, illustrative fees; not account P&L'}
+        if tm_stamp is not None:
+            # Scanner x TM A/B shadow (registration 2026-12-14): the TM
+            # snapshot (or its miss marker) rides on the trial record;
+            # B-arm clones additionally carry tm_arm. Neither field is
+            # read by the outcome machinery — scoring is unchanged.
+            p['tm'] = tm_stamp
+        if tm_arm is not None:
+            p['tm_arm'] = tm_arm
         p['collection_version']=(q or {}).get('collection_version','unversioned')
         if p['collection_version'] in ('option-reliability-v5','option-reliability-v6','option-reliability-v7','option-reliability-v8'):recovery.enable(p)
         # Signal-to-fill delay: how long between signal generation and position entry.
@@ -325,6 +356,29 @@ class SetupStudy:
             p['replay_pending'] = False
             if not recorded:
                 self.save(c, p)
+
+
+def export_tm_ab(c, since=None, after_started=None, after_id=None,
+                 limit=100):
+    """Paged RAW trial payloads for the Scanner x TM A/B shadow
+    (registration 2026-12-14): every trial on a TM-covered symbol —
+    Arm A records (with their TM stamps) and the B1/B2 clones — in
+    (started, id) order. The weekly readout aggregates these rows
+    itself; nothing here scores or judges. Cursor: feed the returned
+    next_after_started / next_after_id back until both come back
+    null."""
+    q = select(trials.c.payload).where(trials.c.symbol.in_(TM_AB_COVERED))
+    if since is not None:
+        q = q.where(trials.c.started >= since)
+    if after_started is not None:
+        if after_id is not None:
+            q = q.where(or_(trials.c.started > after_started,
+                            and_(trials.c.started == after_started,
+                                 trials.c.id > after_id)))
+        else:
+            q = q.where(trials.c.started > after_started)
+    q = q.order_by(trials.c.started, trials.c.id).limit(limit)
+    return list(c.execute(q).scalars().all())
 
 
 def report_for(c, now):

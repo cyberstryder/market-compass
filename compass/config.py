@@ -145,6 +145,12 @@ class Config:
     # posts go to the Spy-plays webhook, whose URL lives ONLY in
     # the engine env var below (never in code or state).
     daily_spread: bool = field(default_factory=lambda: env("DAILY_SPREAD_ENABLED","false")=="true")
+    # Scanner x TraderMatrix A/B shadow (registration 2026-12-14):
+    # covered-name setups are TM-stamped and duplicated into the B1
+    # (filter) / B2 (TM construction) shadow arms. Measurement only —
+    # no change to what fires, the funnel, or any output. Default OFF;
+    # armed on the engine only at deploy.
+    scanner_tm_ab: bool = field(default_factory=lambda: env("SCANNER_TM_AB_ENABLED","false")=="true")
     daily_spread_webhook: str = field(default_factory=lambda: env("DAILY_SPREAD_WEBHOOK_URL",""))
     alpaca_option_stream: bool = field(default_factory=lambda: env("ALPACA_OPTION_STREAM_ENABLED","false")=="true")
     flow_pulse_webhook: str = field(default_factory=lambda: env("DISCORD_FLOW_PULSE_WEBHOOK_URL",""))

@@ -11,6 +11,7 @@ from .alert_format import alert_context
 from .futures import futures_session,risk_day,future_levels,active_selection,prior_rth
 from .instruments import future_spec, tick_price
 from .setup_study import SetupStudy
+from . import scanner_tm_ab
 from .option_ideas import OptionIdeas
 from .simulation import bracket, exit_price, FILL_VERSION, FILL_DESCRIPTION
 from . import paper_risk
@@ -236,7 +237,29 @@ class Engine:
 
     def observe_setup(self,c,signal,now,alerted=False,primary=False):
         """Record each hypothesis independently of account and notification gates."""
-        trial=self.study.start(c,signal,now,spec(signal['symbol']),alerted=alerted,primary=primary)
+        # Scanner x TM A/B shadow (registration 2026-12-14): for a
+        # covered stock setup, take the TM snapshot BEFORE the Arm A
+        # trial is created so it can ride on A's record; the B arms
+        # are created after A, from the same stamp. Fail-open: any
+        # error here leaves stamp=None and A's path byte-identical.
+        tm_stamp=None; tm_spec=None
+        if getattr(self.cfg,'scanner_tm_ab',False):
+            try:
+                tm_spec=spec(signal['symbol'])
+                if (tm_spec['asset']=='stock' and signal.get('track')!='swing'
+                        and signal['symbol'] in scanner_tm_ab.COVERED):
+                    tm_stamp=scanner_tm_ab.snapshot(self.db,c,signal['symbol'],signal['side'],now)
+                else:
+                    tm_spec=None
+            except Exception:
+                logging.getLogger('uvicorn.error').exception('scanner_tm_ab snapshot failed')
+                tm_stamp=None; tm_spec=None
+        trial=self.study.start(c,signal,now,spec(signal['symbol']),alerted=alerted,primary=primary,tm_stamp=tm_stamp)
+        if tm_stamp is not None and trial:
+            try:
+                scanner_tm_ab.observe(self.db,c,self.study,signal,tm_spec,now,tm_stamp)
+            except Exception:
+                logging.getLogger('uvicorn.error').exception('scanner_tm_ab observe failed')
         if (spec(signal['symbol'])['asset']=='stock' and signal['symbol'] in self.cfg.watch_symbols
                 and signal.get('track')!='swing'):
             stop=signal.get('invalidation')
