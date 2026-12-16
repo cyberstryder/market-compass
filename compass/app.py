@@ -617,7 +617,8 @@ def create_app(cfg=None):
     from .snapshot_cache import SnapshotCache
     dashboard_cache = SnapshotCache()
     studies_cache = SnapshotCache(ttl=300)
-    simple_cache = SnapshotCache(ttl=60, stale_on_error=True)
+    simple_cache = SnapshotCache(ttl=60, stale_on_error=True,
+                                 background_refresh=True)
 
     @app.get("/api/state")
     def get_state(): return dashboard_cache.get(snapshot_fast)
@@ -718,6 +719,12 @@ def create_app(cfg=None):
         # failed refresh must return the last good payload as valid
         # JSON rather than a 500 — the public page and the cockpit
         # assembler both parse this route (2026-12-11 fix).
+        # Since 2026-12-16 it also runs stale-while-revalidate
+        # (background_refresh): once a payload exists, a request never
+        # waits for the rebuild — an expired payload is served at once
+        # and a single-flight background thread refreshes behind it,
+        # so a returning visitor no longer pays the ~40s cold build
+        # that the first post-TTL request used to absorb.
         def build():
             from .simple import summary
             with db.tx() as c:
