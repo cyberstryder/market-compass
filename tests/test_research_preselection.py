@@ -30,6 +30,7 @@ from compass.research import (PRESELECTION_SET, _preselection_due,
 CT = ZoneInfo("America/Chicago")
 MON_0907 = datetime(2026, 11, 2, 9, 7, tzinfo=CT).timestamp()
 MON_0920 = datetime(2026, 11, 2, 9, 20, tzinfo=CT).timestamp()
+MON_0930 = datetime(2026, 11, 2, 9, 30, tzinfo=CT).timestamp()
 MON_1030 = datetime(2026, 11, 2, 10, 30, tzinfo=CT).timestamp()
 SAT_0920 = datetime(2026, 11, 7, 9, 20, tzinfo=CT).timestamp()
 WINDOW_START = datetime(2026, 11, 2, 9, 5, tzinfo=CT).timestamp()
@@ -136,6 +137,64 @@ def test_out_of_focus_symbol_is_still_captured(db):
             assert db.get(c, 'apex:NVDA')['received'] == MON_0920
         await worker.close()
     asyncio.run(run())
+
+
+def test_late_window_reowes_spy_when_its_write_has_aged(db):
+    """2026-12-16: the set landed at 09:06, but by 09:30 SPY's write is
+    24 minutes old — inside the book's 1800 s limit only until 09:36.
+    The late pass owes SPY once more, ahead of everything else."""
+    async def run():
+        calls = []
+        worker = _worker(db, calls, MON_0930)
+        _seed_jobs(db, MON_0930, MON_0930)   # nothing due
+        _satisfy_set(db)                     # all landed at 09:06
+        await collect(worker, MON_0930)
+        assert calls == ['apex_SPY']
+        with db.tx() as c:
+            assert db.get(c, 'apex:SPY')['received'] == MON_0930
+            job = db.get(c, 'research_job:apex_SPY')
+            assert job['succeeded_at'] == MON_0930
+        # The re-write satisfies the late pass: no third write.
+        _seed_jobs(db, MON_0930 + 60, MON_0930 + 60)   # rotation quiet
+        await collect(worker, MON_0930 + 60)
+        assert calls == ['apex_SPY']
+        await worker.close()
+    asyncio.run(run())
+
+
+def test_late_window_leaves_a_fresh_spy_write_alone(db):
+    """A rotation write minutes before selection satisfies the late
+    pass — no duplicate fetch."""
+    async def run():
+        calls = []
+        worker = _worker(db, calls, MON_0930)
+        _seed_jobs(db, MON_0930, MON_0930)   # nothing due
+        _satisfy_set(db)
+        with db.tx() as c:  # rotation refreshed SPY at 09:27
+            db.put(c, 'research_job:apex_SPY',
+                   {'attempted_at': MON_0930 - 180,
+                    'succeeded_at': MON_0930 - 180})
+        await collect(worker, MON_0930)
+        assert calls == []
+        await worker.close()
+    asyncio.run(run())
+
+
+def test_late_rewrite_is_spy_only_and_window_bound():
+    """Other set symbols are never re-owed, and nothing is owed
+    outside the window no matter how old SPY's write is."""
+    jobs = {'research_job:apex_' + s: {'attempted_at': WINDOW_START + 60,
+                                       'succeeded_at': WINDOW_START + 60}
+            for s in PRESELECTION_SET}
+    due = _preselection_due([], jobs, MON_0930)
+    assert [f.key for f in due] == ['apex_SPY']
+    fresh = dict(jobs)
+    fresh['research_job:apex_SPY'] = {'attempted_at': MON_0930 - 60,
+                                      'succeeded_at': MON_0930 - 60}
+    assert _preselection_due([], fresh, MON_0930) == []
+    assert _preselection_due([], jobs, MON_1030) == []
+    # Before the late window opens, an aged SPY write is not re-owed.
+    assert _preselection_due([], jobs, MON_0920) == []
 
 
 def test_no_pass_outside_the_window(db):

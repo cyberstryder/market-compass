@@ -8,6 +8,12 @@ for the gamma-capture set are owed one successful write each inside
 09:05-09:35 CT, ahead of the 09:35 Daily Spread selection — see
 _preselection_due. It changes when the existing feeds run, never what
 they compute or who reads them.
+
+Second SPY write (2026-12-16, Josh approved): SPY is owed once more in
+the last minutes of the window whenever its last successful write is
+over 5 minutes old — the 09:05 write sits exactly on the book's 1800 s
+apex freshness limit at the 09:35 selection, and on 2026-12-16 the
+selection read a row stale by seconds and recorded no magnet.
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -85,6 +91,13 @@ PRESELECTION_SET = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL",
 PRESELECTION_START_MIN = 9 * 60 + 5    # 09:05 CT
 PRESELECTION_END_MIN = 9 * 60 + 35     # 09:35 CT, the selection instant
 PRESELECTION_RETRY_S = 120             # in-window retry spacing on failure
+# Late SPY re-write (2026-12-16): from 09:28 CT, apex_SPY is owed again
+# whenever its last successful write is older than this, so the 09:35
+# selection reads a snapshot minutes old instead of one exactly at the
+# book's 1800 s freshness limit. SPY only — the Daily Spread book's
+# symbol; every other set symbol keeps the one-write pass.
+PRESELECTION_LATE_START_MIN = 9 * 60 + 28   # 09:28 CT
+PRESELECTION_LATE_MAX_AGE_S = 300           # re-owe SPY past this age
 
 
 def _preselection_due(feeds, jobs, now):
@@ -117,7 +130,25 @@ def _preselection_due(feeds, jobs, now):
             continue  # tried moments ago and failed; space the retry
         owed.append((attempted, feed))
     owed.sort(key=lambda value: value[0])
-    return [feed for _, feed in owed]
+    result = [feed for _, feed in owed]
+    if minutes >= PRESELECTION_LATE_START_MIN:
+        # Late SPY re-write: owed once more when its last successful
+        # write has aged past PRESELECTION_LATE_MAX_AGE_S, ahead of
+        # anything else still owed — this is the write the 09:35
+        # selection actually reads. A write the rotation landed
+        # moments ago satisfies it; a just-failed attempt is spaced
+        # by the same retry rule as the first pass.
+        feed = by_key.get('apex_SPY') or Feed(
+            'apex_SPY', 'SPY Apex levels', '/gex/SPY/apex', 300, 8,
+            'exposure')
+        job = jobs.get('research_job:apex_SPY', {})
+        succeeded = job.get('succeeded_at') or 0
+        attempted = job.get('attempted_at') or 0
+        retrying = (start <= attempted
+                    and now - attempted < PRESELECTION_RETRY_S)
+        if now - succeeded > PRESELECTION_LATE_MAX_AGE_S and not retrying:
+            result = [feed] + [f for f in result if f.key != 'apex_SPY']
+    return result
 
 
 def observation_time(value, *, index_gamma=False):
