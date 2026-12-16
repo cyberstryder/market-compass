@@ -163,3 +163,4 @@ def test_endpoint_requires_token_and_roundtrips(tmp_path, monkeypatch):
         assert r.status_code == 400
     finally:
         client.__exit__(None, None, None)
+# CI retrigger 2: the cdd1dca run died at actions/checkout in the test job.
