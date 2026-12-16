@@ -362,6 +362,17 @@ class Config:
     # scoring is byte-identical with this flag on or off, and only
     # the as-written book alerts.
     futures_sweep_alerts: bool = field(default_factory=lambda: env("FUTURES_SWEEP_ALERTS_ENABLED","true")=="true")
+    # Futures Sweep LIVE sends (2026-12-16, Josh's explicit override
+    # of the never-live verdict gate for this book only — see
+    # files/futures-sweep-live-send-override-2026-12-16.md): the
+    # UNLIMITED configuration's MES/MNQ/MYM episodes send to
+    # TradersPost when — and only when — this flag is set. Default
+    # OFF, including when the env var is absent. Independent of
+    # TRADERSPOST_SENDS_ENABLED: this book carries its own gate, and
+    # compass/futures_sweep.py's live-send section is the only caller
+    # that consults it. OFF = zero sends and zero behavioural change
+    # to the shadow book.
+    futures_sweep_sends_enabled: bool = field(default_factory=lambda: env("FUTURES_SWEEP_SENDS_ENABLED","false")=="true")
     # MYM Turn-of-Month forward shadow (2026-11-18, Josh): paper /
     # measurement only — shadow-fires the frozen MYM TOM cell (the
     # 2026-11-10 Session Rules gauntlet's one passing cell) on live

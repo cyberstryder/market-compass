@@ -585,7 +585,7 @@ def _post_all(cfg, db, payload, signal_key):
     return ok_any, summary, results
 
 
-def send_close_signal(cfg, db, symbol, ref=None):
+def send_close_signal(cfg, db, symbol, ref=None, gate=None):
     """Send a flatten/close signal to TradersPost for a symbol.
 
     Called at 15:45 CT session flatten (and by the fail-closed stop
@@ -596,12 +596,19 @@ def send_close_signal(cfg, db, symbol, ref=None):
     given, the close is claimed send-once BEFORE posting; a repeat
     call with the same ref never posts twice. Without ref the close
     posts unclaimed (legacy callers).
-    """
-    if not sends_master_enabled(cfg):
-        return (False, SENDS_GATE_MESSAGE)
 
-    if not is_enabled(cfg):
-        return (False, 'TradersPost disabled')
+    `gate` is the book-scoped transmission-gate override documented
+    on send_signal (2026-12-16): None = the master gate, unchanged
+    for every existing caller.
+    """
+    if gate is None:
+        if not sends_master_enabled(cfg):
+            return (False, SENDS_GATE_MESSAGE)
+
+        if not is_enabled(cfg):
+            return (False, 'TradersPost disabled')
+    elif not gate:
+        return (False, SENDS_GATE_MESSAGE)
 
     if not _webhook_urls(cfg):
         return (False, 'TRADERSPOST_WEBHOOK_URL not set')
@@ -649,7 +656,7 @@ def send_close_signal(cfg, db, symbol, ref=None):
     return (False, 'Flatten failed for %s: %s' % (ticker, summary))
 
 
-def send_signal(cfg, db, trade):
+def send_signal(cfg, db, trade, gate=None):
     """Send a trade signal to TradersPost webhook.
 
     Returns (success, message). Logs to db.health for audit.
@@ -659,12 +666,26 @@ def send_signal(cfg, db, trade):
     e.g. a tick rollback after a successful POST, followed by the
     detector re-firing the same signal — returns the recorded outcome
     instead of posting a second live order.
-    """
-    if not sends_master_enabled(cfg):
-        return (False, SENDS_GATE_MESSAGE)
 
-    if not is_enabled(cfg):
-        return (False, 'TradersPost disabled')
+    `gate` (2026-12-16): book-scoped transmission-gate override.
+    None (the default) applies the master gate + bridge enable
+    exactly as before — every existing caller is unchanged. A caller
+    carrying its OWN arming flag (the futures sweep book's
+    FUTURES_SWEEP_SENDS_ENABLED, Josh's 2026-12-16 override; see
+    files/futures-sweep-live-send-override-2026-12-16.md) passes the
+    boolean it evaluated: False returns the gate message before any
+    claim or network call; True replaces BOTH master checks — the
+    caller's flag is the gate — while the webhook-presence, payload
+    validity, and send-once claim checks below apply unchanged.
+    """
+    if gate is None:
+        if not sends_master_enabled(cfg):
+            return (False, SENDS_GATE_MESSAGE)
+
+        if not is_enabled(cfg):
+            return (False, 'TradersPost disabled')
+    elif not gate:
+        return (False, SENDS_GATE_MESSAGE)
 
     if not _webhook_urls(cfg):
         return (False, 'TRADERSPOST_WEBHOOK_URL not set')

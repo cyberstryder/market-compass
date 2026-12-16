@@ -1550,6 +1550,16 @@ class Engine:
             _traderspost.dispatch_pending(self.cfg, self.db)
         except Exception:
             logging.getLogger('uvicorn.error').exception('TradersPost dispatch failed')
+        # Futures Sweep live sends (2026-12-16 override): the book's
+        # own outbox, dispatched under its own gate
+        # (FUTURES_SWEEP_SENDS_ENABLED) — inert and read-free while
+        # the flag is off. Same post-commit rule as above.
+        try:
+            from . import futures_sweep as _futures_sweep
+            _futures_sweep.dispatch_live_sends(self.cfg, self.db)
+        except Exception:
+            logging.getLogger('uvicorn.error').exception(
+                'Futures Sweep live-send dispatch failed')
         if magnet_summary and magnet_summary.get('ran'):
             self.db.health('apex_magnet','running','%d symbols in radius, %d excluded' % (
                 magnet_summary['symbols'], sum(magnet_summary['excluded'].values())))

@@ -7,6 +7,22 @@ The one outward surface is display-only shadow alerts to the futures
 Discord channel (own outbox, own drainer, the stock_sweeps /
 connors_ssc pattern).
 
+LIVE-SEND OVERRIDE (2026-12-16, Josh — the paragraph above is
+amended for ONE configuration of this book only): Josh explicitly
+overrode the never-live verdict gate to send the UNLIMITED
+configuration's MES/MNQ/MYM episodes to TradersPost (2 micros each)
+before the frozen verdict is met. The send path is the "Live sends"
+section at the end of this module, gated on its own flag
+(FUTURES_SWEEP_SENDS_ENABLED, default OFF, independent of
+TRADERSPOST_SENDS_ENABLED): with the flag off — the shipped state —
+this module remains exactly the paper shadow described above, with
+zero sends and zero behavioural change. The override record, its
+terms, the $1,500 book-level kill switch, and the stated limitation
+(no fill-confirmation loop; the guard runs on modeled P&L) live in
+files/futures-sweep-live-send-override-2026-12-16.md. The shadow
+book's scoring, semantics, and verdict clock are unchanged by the
+send path.
+
 This module shadow-fires Josh's Futures_ORB.txt ("Opening Range
 Sweep & Reclaim [Manual Trading HUD v3.4]") on the 8 micro roots of
 the 2026-11-12 futures sweep gauntlet, exactly as frozen in the
@@ -562,8 +578,34 @@ def format_close_message(payload):
             'allowed_mentions': {'parse': []}}
 
 
+def format_kill_switch_message(payload):
+    """The live-send kill switch tripping (2026-12-16 override): an
+    OPERATIONAL alert on the futures route, not a shadow alert — it
+    fires only when live sends were armed and the sent book's
+    modeled drawdown from its high-water mark reached the $1,500
+    limit. New entries stop; exits for open sent positions still
+    send (see the live-send section)."""
+    lines = [
+        '🛑 **FUTURES SWEEP LIVE SENDS STOPPED — KILL SWITCH TRIPPED**',
+        'Sent book (MES/MNQ/MYM, unlimited, 2 micros): cumulative '
+        'modeled P&L at send size `%s`, high-water mark `%s` — '
+        'drawdown `%s` reached the `$1,500` limit.' % (
+            _money(payload.get('cum_pnl')), _money(payload.get('hwm')),
+            _money(payload.get('drawdown'))),
+        'New live entries are STOPPED. Exits for already-open sent '
+        'positions still send. Re-arming is manual only.',
+        '_Modeled P&L of sent episodes (no fill confirmation) — '
+        'override record: futures-sweep-live-send-override-'
+        '2026-12-16._',
+    ]
+    return {'content': '\n'.join(lines)[:1900],
+            'username': 'Futures Sweep Live',
+            'allowed_mentions': {'parse': []}}
+
+
 FORMATTERS = {'entry': format_entry_message, 'target': format_close_message,
-              'stop': format_close_message, 'cutoff': format_close_message}
+              'stop': format_close_message, 'cutoff': format_close_message,
+              'kill_switch': format_kill_switch_message}
 
 
 def _queue_alert_row(c, db, payload):
@@ -799,7 +841,7 @@ def _annotate_chart(db, c, payloads, p):
     return payloads
 
 
-def _apply_event(db, c, root, cfg_name, ev, bar, now, sample,
+def _apply_event(db, c, cfg, root, cfg_name, ev, bar, now, sample,
                  open_eps, alerts_out):
     """Book one machine event: episode create/update + lifecycle
     event + alert payloads (queued by the caller on this same
@@ -815,6 +857,10 @@ def _apply_event(db, c, root, cfg_name, ev, bar, now, sample,
         if created and cfg_name in ALERTING_CONFIGS:
             alerts_out.extend(_annotate_chart(
                 db, c, _alert_payloads_for_event(p, ev, bar), p))
+        if created:
+            # Live-send hook (2026-12-16 override): a no-op unless
+            # the book is armed — see the live-send section.
+            _maybe_queue_entry_send(db, c, cfg, p, now)
         return p
     p = open_eps.get(key)
     if p is None:
@@ -847,6 +893,10 @@ def _apply_event(db, c, root, cfg_name, ev, bar, now, sample,
                 'config': cfg_name,
                 'net': ev['net'], 'stress_net': ev['stress_net']})
         _save(db, c, p, now, status='closed')
+        # Live-send hook (2026-12-16 override): kill-switch
+        # accounting + exit queueing for a live-sent episode; a
+        # no-op for every episode that was never sent.
+        _note_live_close(db, c, cfg, p, ev, bar, now)
         if cfg_name in ALERTING_CONFIGS:
             alerts_out.extend(_annotate_chart(
                 db, c, _alert_payloads_for_event(p, ev, bar), p))
@@ -1022,7 +1072,7 @@ def scan(db, c, cfg, now):
                         tally[cfg_name]['entries'] += 1
                     if ev['type'] == 'close':
                         tally[cfg_name]['closes'] += 1
-                    _apply_event(db, c, root, cfg_name, ev, b, now,
+                    _apply_event(db, c, cfg, root, cfg_name, ev, b, now,
                                  sample, open_eps, alerts_out)
         for cfg_name, mkey, m in machines:
             if bars:
@@ -1071,3 +1121,380 @@ class FuturesSweep:
             if not self.db.lease(c, 'futures-sweep', self.owner, 300):
                 return
         self.process(self.now(time.time()))
+
+
+# ---------------------------------------------------------------------------
+# Live sends (2026-12-16, Josh's explicit override of the never-live
+# verdict gate for this book only — the full record, terms, and
+# limitations live in
+# files/futures-sweep-live-send-override-2026-12-16.md).
+#
+# Scope, exactly: episodes of the UNLIMITED configuration on MES,
+# MNQ and MYM, 2 micros each, sent to TradersPost (Tradeify/Tradovate)
+# through the established compass/traderspost.py machinery — same
+# payload builder (root ticker, market entry, the frozen absolute
+# stop/target bracket), same send-once claim, same per-firm audit.
+# The as-written and mgc_extended configurations send NOTHING, and
+# no other root sends.
+#
+# Gate: FUTURES_SWEEP_SENDS_ENABLED (cfg.futures_sweep_sends_enabled,
+# default OFF), independent of TRADERSPOST_SENDS_ENABLED. With the
+# flag off, every function in this section is inert: nothing is
+# queued, stamped, or recorded, and the shadow book above behaves
+# byte-identically to the pre-override build.
+#
+# Mechanics mirror the house send pattern (audit #4): sends are
+# QUEUED as state rows inside the scan transaction (no network I/O
+# in the tick) and DISPATCHED after the tick commits by
+# dispatch_live_sends(), which engine.py calls beside the existing
+# TradersPost dispatch. This book keeps its OWN outbox prefix: the
+# shared traderspost outbox is dispatched under the master gate,
+# which would consume these rows without sending them. The send-once
+# claim inside traderspost.send_signal / send_close_signal (keyed
+# 'entry:<episode id>' / 'close:<episode id>') is the shared
+# idempotency layer across both outboxes.
+#
+# Kill switch ($1,500, frozen by the override record): the sent
+# episodes' cumulative MODELED P&L AT THE SEND SIZE (the shadow
+# book models 1 contract; the guard accumulates net x qty, so the
+# $1,500 is measured against the live book's own drawdown) is
+# tracked against its high-water mark in LIVE_STATE_KEY. Josh set
+# the threshold at $1,500 when he set the size to 2 micros
+# (adjusted up from the $750 first approved at 1 micro): it sits
+# just above the book's observed 2-micro max drawdown (~$1,402),
+# at ~43% of the $3,500 prop trailing limit. When the drawdown
+# from the high-water mark reaches $1,500 the state is persisted
+# as stopped, an alert fires on
+# the futures Discord route, and new entries stop being sent. EXITS
+# FOR ALREADY-OPEN SENT POSITIONS STILL SEND — the choice is
+# deliberate: a blocked exit would strand a live position past the
+# strategy's own 11:30 ET flatten, while an exit only reduces risk.
+# There is NO fill-confirmation loop: a send is recorded when
+# TradersPost accepts the webhook, and the guard runs on the shadow
+# book's modeled fills at the send size, not broker fills (the
+# registration states this limitation in plain words).
+#
+# Audit: every send and every skipped send for an in-scope episode
+# is recorded in the book's event stream (kind futures_sweep,
+# payloads marked live_send=True) and stamped on the episode record
+# itself (live_send block), so the sends are auditable from the
+# events export and the episode ledger alike.
+
+LIVE_SEND_CONFIG = 'unlimited'
+LIVE_SEND_ROOTS = ('MES', 'MNQ', 'MYM')
+LIVE_SEND_QTY = 2
+KILL_SWITCH_DD = 1500.0
+SEND_OUTBOX_PREFIX = 'futures_sweep_tp_outbox:'
+LIVE_STATE_KEY = 'futures_sweep:live_send_state'
+LIVE_DETECTOR = 'futures-sweep'
+
+
+def sends_armed(cfg):
+    """The book's own arming flag (FUTURES_SWEEP_SENDS_ENABLED).
+    Default OFF for any cfg without the field, so an unset env can
+    never send."""
+    return bool(getattr(cfg, 'futures_sweep_sends_enabled', False))
+
+
+def _live_state(db, c):
+    st = db.get(c, LIVE_STATE_KEY)
+    if not isinstance(st, dict):
+        st = {}
+    st.setdefault('cum_pnl', 0.0)
+    st.setdefault('hwm', 0.0)
+    st.setdefault('stopped', False)
+    st.setdefault('sent_count', 0)
+    st.setdefault('closed_count', 0)
+    return st
+
+
+def _send_event(db, c, p, kind, now, extra=None):
+    """A live-send record in the book's event stream: the standard
+    lifecycle envelope plus the live_send marker the audit reads."""
+    body = {'live_send': True, 'config': p.get('config'),
+            'date': (p.get('signal') or {}).get('date')}
+    body.update(extra or {})
+    _event(db, c, p, kind, now, body)
+
+
+def _live_trade(p):
+    """The traderspost trade dict for an episode: the established
+    build_payload input shape. signal_price is the signal bar's
+    close (the reference the frozen geometry was approved against);
+    entry is the modeled fill. entry_price_source is deliberately
+    unset — the modeled fill is not a send-time quote, so the
+    payload keeps the ABSOLUTE bracket form (the pre-quote-fix
+    behaviour), never the relative form."""
+    sig = p.get('signal') or {}
+    return {'id': p['id'], 'detector': LIVE_DETECTOR,
+            'symbol': p['symbol'], 'side': p.get('side'),
+            'signal_price': sig.get('entry_close'),
+            'entry': sig.get('entry_fill'),
+            'stop': sig.get('stop'), 'target': sig.get('target'),
+            'qty': LIVE_SEND_QTY, 'is_first_leg': True,
+            'tick': sig.get('tick')}
+
+
+def _stamp_live_send(db, c, p, now, **fields):
+    live = dict(p.get('live_send') or {})
+    live.update(fields)
+    p['live_send'] = live
+    _save(db, c, p, now, status=p.get('status') or 'open')
+    return live
+
+
+def _queue_send_row(db, c, row):
+    db.put(c, SEND_OUTBOX_PREFIX + row['signal_id'], row)
+
+
+def _maybe_queue_entry_send(db, c, cfg, p, now):
+    """Entry hook, called from _apply_event for every freshly
+    created episode. Inert unless armed AND the episode is in scope
+    (unlimited configuration, live root). In scope, exactly one of
+    three outcomes is recorded on the episode and in the event
+    stream: queued for dispatch, or skipped with its reason
+    (kill switch tripped / payload invalid)."""
+    if not sends_armed(cfg):
+        return
+    if p.get('config') != LIVE_SEND_CONFIG \
+            or p.get('symbol') not in LIVE_SEND_ROOTS:
+        return
+    from . import traderspost
+    st = _live_state(db, c)
+    if st.get('stopped'):
+        _stamp_live_send(db, c, p, now, status='skipped',
+                         reason='kill_switch_tripped', at=now)
+        _send_event(db, c, p, 'live_send_entry_skipped', now,
+                    {'send_kind': 'entry', 'ok': False,
+                     'reason': 'kill_switch_tripped'})
+        return
+    trade = _live_trade(p)
+    if not traderspost.build_payload(None, trade):
+        _stamp_live_send(db, c, p, now, status='skipped',
+                         reason='invalid_payload', at=now)
+        _send_event(db, c, p, 'live_send_entry_skipped', now,
+                    {'send_kind': 'entry', 'ok': False,
+                     'reason': 'invalid_payload'})
+        return
+    key = traderspost.signal_key_for_trade(trade)
+    _queue_send_row(db, c, {
+        'signal_id': key, 'kind': 'entry', 'status': 'queued',
+        'queued_at': now, 'episode_id': p['id'],
+        'root': p['symbol'], 'trade': trade})
+    _stamp_live_send(db, c, p, now, status='queued',
+                     signal_id=key, at=now)
+    _send_event(db, c, p, 'live_send_entry_queued', now,
+                {'send_kind': 'entry', 'signal_id': key})
+
+
+def _guard_apply(st, net):
+    """Apply one sent episode's modeled net to the guard state:
+    cumulative P&L, high-water mark, and the trip check. Returns
+    True when this close trips the switch (drawdown from the
+    high-water mark >= KILL_SWITCH_DD) and it was not already
+    stopped. Pure state math — the caller persists and alerts."""
+    st['cum_pnl'] = round((st.get('cum_pnl') or 0.0) + net, 2)
+    st['hwm'] = max(st.get('hwm') or 0.0, st['cum_pnl'])
+    st['closed_count'] = (st.get('closed_count') or 0) + 1
+    if st.get('stopped'):
+        return False
+    return (st['hwm'] - st['cum_pnl']) >= KILL_SWITCH_DD
+
+
+def _note_live_close(db, c, cfg, p, ev, bar, now):
+    """Close hook, called from _apply_event for every closed
+    episode. A no-op for episodes that were never live-sent. For a
+    sent (or send-queued) episode: apply the modeled net to the
+    kill-switch guard (tripping persists the stopped state, writes
+    the health row, queues the Discord alert, and records the trip
+    in the event stream), then queue the exit send — exits send
+    even when the switch has tripped, by the frozen choice recorded
+    in the override. For an episode whose entry never sent, the
+    exit is recorded as skipped: there is nothing to close."""
+    live = p.get('live_send') or {}
+    status = live.get('status')
+    if status is None:
+        return
+    if status in ('skipped', 'failed'):
+        # The entry never reached the broker, so there is no exit
+        # to send; the skip is recorded so the episode's audit trail
+        # is complete at close.
+        _send_event(db, c, p, 'live_send_exit_skipped', now,
+                    {'send_kind': 'exit', 'ok': False,
+                     'reason': 'entry_not_sent',
+                     'entry_status': status})
+        return
+    from . import traderspost
+    # The shadow book models 1 contract; the guard tracks the LIVE
+    # book, so the modeled net is taken at the send size. The
+    # $1,500 threshold is Josh's approved setting (see the section
+    # header).
+    net = ((p.get('result') or {}).get('net') or 0.0) * LIVE_SEND_QTY
+    st = _live_state(db, c)
+    tripped = _guard_apply(st, net)
+    if tripped:
+        st['stopped'] = True
+        st['stopped_at'] = now
+        st['stop_reason'] = 'drawdown_from_high_water >= $1500'
+    db.put(c, LIVE_STATE_KEY, st)
+    if tripped:
+        drawdown = round(st['hwm'] - st['cum_pnl'], 2)
+        prev = db.get(c, 'health:futures_sweep_live') or {}
+        db.put(c, 'health:futures_sweep_live',
+               {**prev, 'name': 'futures_sweep_live',
+                'status': 'tripped',
+                'detail': 'kill switch tripped: drawdown $%.2f from '
+                          'high-water mark (cum $%.2f, hwm $%.2f)'
+                          % (drawdown, st['cum_pnl'], st['hwm']),
+                'checked_at': now})
+        _queue_alert_row(c, db, {
+            'episode_id': p['id'], 'type': 'kill_switch',
+            'bar_ts': bar['start_ts'], 'config': p.get('config'),
+            'cum_pnl': st['cum_pnl'], 'hwm': st['hwm'],
+            'drawdown': drawdown, 'limit': KILL_SWITCH_DD})
+        _send_event(db, c, p, 'live_kill_switch_tripped', now,
+                    {'cum_pnl': st['cum_pnl'], 'hwm': st['hwm'],
+                     'drawdown': drawdown, 'limit': KILL_SWITCH_DD})
+    key = traderspost.close_key(p['id'])
+    _queue_send_row(db, c, {
+        'signal_id': key, 'kind': 'close', 'status': 'queued',
+        'queued_at': now, 'episode_id': p['id'],
+        'root': p['symbol'], 'reason': ev.get('reason')})
+    _stamp_live_send(db, c, p, now, exit_status='queued',
+                     exit_signal_id=key)
+    _send_event(db, c, p, 'live_send_exit_queued', now,
+                {'send_kind': 'exit', 'signal_id': key,
+                 'reason': ev.get('reason')})
+
+
+def _load_episode(db, c, episode_id):
+    row = c.execute(select(episodes.c.payload).where(
+        episodes.c.id == episode_id)).scalars().first()
+    return row if isinstance(row, dict) else None
+
+
+def _finish_send_row(db, row, ok, detail):
+    try:
+        with db.tx() as c:
+            cur = db.get(c, SEND_OUTBOX_PREFIX + row['signal_id'])
+            if isinstance(cur, dict):
+                cur = dict(cur)
+                cur.update(status='done', ok=bool(ok),
+                           detail=str(detail)[:300],
+                           dispatched_at=time.time())
+                db.put(c, SEND_OUTBOX_PREFIX + row['signal_id'], cur)
+    except Exception:
+        pass
+
+
+def dispatch_live_sends(cfg, db, limit=50):
+    """Dispatch queued Futures Sweep live sends. Call OUTSIDE any DB
+    transaction — engine.py calls this right after the tick commits,
+    beside the existing TradersPost dispatch. Inert (returns 0,
+    reads nothing) unless the book is armed.
+
+    Entries go through traderspost.send_signal with the book's own
+    gate (gate=True: FUTURES_SWEEP_SENDS_ENABLED replaces the master
+    gate for this book only); closes through send_close_signal with
+    ref = the episode id (send-once). A close whose entry never sent
+    is NOT transmitted — the recorded entry outcome decides — and is
+    recorded as skipped. Every outcome is written onto the episode
+    record, the outbox row, and the book's event stream.
+    """
+    if not sends_armed(cfg):
+        return 0
+    try:
+        with db.tx() as c:
+            rows = db.prefix(c, SEND_OUTBOX_PREFIX)
+    except Exception:
+        return 0
+    pending = [r for r in rows.values()
+               if isinstance(r, dict) and r.get('status') == 'queued']
+    # Entries before closes on a queued_at tie: an episode that
+    # opened and closed inside one scan pass queues both rows with
+    # the same timestamp, and its close may only dispatch after its
+    # entry's outcome is recorded.
+    pending.sort(key=lambda r: (r.get('queued_at') or 0,
+                                0 if r.get('kind') == 'entry' else 1))
+    done = 0
+    for row in pending[:limit]:
+        try:
+            _dispatch_one_send(cfg, db, row)
+        except Exception as e:
+            _finish_send_row(db, row, False,
+                             'dispatch error: %s: %s'
+                             % (type(e).__name__, str(e)[:200]))
+        done += 1
+    return done
+
+
+def _dispatch_one_send(cfg, db, row):
+    """Dispatch one queued send row (see dispatch_live_sends). A
+    failure on one row never strands the others: the caller catches,
+    finishes the row as failed, and moves on."""
+    from . import traderspost
+    episode_id = row.get('episode_id')
+    try:
+        with db.tx() as c:
+            p = _load_episode(db, c, episode_id)
+    except Exception:
+        p = None
+    if p is None:
+        _finish_send_row(db, row, False, 'episode record missing')
+        return
+    now = time.time()
+    if row.get('kind') == 'entry':
+        ok, msg = traderspost.send_signal(
+            cfg, db, row.get('trade') or {}, gate=True)
+        with db.tx() as c:
+            cur = _load_episode(db, c, episode_id)
+            if cur is not None:
+                _stamp_live_send(
+                    db, c, cur, now,
+                    status='sent' if ok else 'failed',
+                    detail=str(msg)[:300], dispatched_at=now)
+                _send_event(db, c, cur,
+                            'live_send_entry', now,
+                            {'send_kind': 'entry', 'ok': bool(ok),
+                             'detail': str(msg)[:300],
+                             'signal_id': row['signal_id']})
+                if ok:
+                    st = _live_state(db, c)
+                    st['sent_count'] = (st.get('sent_count') or 0) + 1
+                    db.put(c, LIVE_STATE_KEY, st)
+        _finish_send_row(db, row, ok, msg)
+        return
+    entry_status = (p.get('live_send') or {}).get('status')
+    if entry_status != 'sent':
+        msg = ('exit not sent: entry send status is %s'
+               % entry_status)
+        with db.tx() as c:
+            cur = _load_episode(db, c, episode_id)
+            if cur is not None:
+                _stamp_live_send(
+                    db, c, cur, now, exit_status='skipped',
+                    exit_detail=msg)
+                _send_event(db, c, cur,
+                            'live_send_exit_skipped', now,
+                            {'send_kind': 'exit', 'ok': False,
+                             'reason': 'entry_not_sent',
+                             'detail': msg})
+        _finish_send_row(db, row, False, msg)
+        return
+    ok, msg = traderspost.send_close_signal(
+        cfg, db, row.get('root', ''), ref=episode_id, gate=True)
+    with db.tx() as c:
+        cur = _load_episode(db, c, episode_id)
+        if cur is not None:
+            _stamp_live_send(
+                db, c, cur, now,
+                exit_status='sent' if ok else 'failed',
+                exit_detail=str(msg)[:300],
+                exit_dispatched_at=now)
+            _send_event(db, c, cur,
+                        'live_send_exit', now,
+                        {'send_kind': 'exit', 'ok': bool(ok),
+                         'detail': str(msg)[:300],
+                         'signal_id': row['signal_id'],
+                         'reason': row.get('reason')})
+    _finish_send_row(db, row, ok, msg)
