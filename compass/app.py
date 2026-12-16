@@ -78,12 +78,65 @@ CRON_TOKEN_PATHS = {
     "/api/admin/scanner-tm-ab-export",
     "/api/admin/survivor-fill-verdict",
     "/api/admin/daily-backfill",
+    "/api/admin/ema-a3-state",
     "/api/admin/smoothers-rescore",
     "/api/admin/smoothers-history-backfill",
     "/api/admin/smoothers-board",
 }
 # Kept for callers/tests that import the old name.
 CRON_TOKEN_ENDPOINTS = {(m, p) for p in CRON_TOKEN_PATHS for m in ("GET", "POST")}
+
+def _ema_a3_state_error(payload):
+    """Schema check for the EMA Pullback A3 nightly ledger push
+    (POST /api/admin/ema-a3-state). Returns an error string, or None
+    when the payload is storable. The bounds keep a malformed or
+    hostile payload from bloating the state row; the row is
+    display-only (the Simple page's Swings block), never an input to
+    order generation."""
+    import re as _re
+    if not isinstance(payload, dict):
+        return "Body must be a JSON object"
+    if payload.get("version") != 1:
+        return "version must be 1"
+    if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}",
+                         str(payload.get("scan_date") or "")):
+        return "scan_date must be YYYY-MM-DD"
+    regime = payload.get("regime")
+    if not isinstance(regime, dict) or not isinstance(regime.get("on"), bool):
+        return "regime.on must be a boolean"
+    for k in ("spy_close", "spy_sma50"):
+        if not isinstance(regime.get(k), (int, float)):
+            return "regime.%s must be a number" % k
+    latest = payload.get("latest")
+    if not isinstance(latest, dict):
+        return "latest must be an object"
+    for key in ("signals", "skips"):
+        rows = latest.get(key)
+        if not isinstance(rows, list) or len(rows) > 200:
+            return "latest.%s must be a list of at most 200 rows" % key
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("symbol"), str):
+                return "latest.%s rows must be objects with a symbol" % key
+    positions = payload.get("positions")
+    if not isinstance(positions, list) or len(positions) > 1000:
+        return "positions must be a list of at most 1000 rows"
+    for p in positions:
+        if not isinstance(p, dict) or not isinstance(p.get("symbol"), str):
+            return "positions rows must be objects with a symbol"
+        if p.get("status") not in ("awaiting_entry", "open", "closed"):
+            return "positions rows need status awaiting_entry|open|closed"
+    history = payload.get("history")
+    if not isinstance(history, list) or len(history) > 2000:
+        return "history must be a list of at most 2000 rows"
+    summary = payload.get("summary")
+    if not isinstance(summary, dict):
+        return "summary must be an object"
+    for k in ("posted", "open", "closed", "wins"):
+        if not isinstance(summary.get(k), int):
+            return "summary.%s must be an integer" % k
+    if not isinstance(summary.get("net"), (int, float)):
+        return "summary.net must be a number"
+    return None
 
 def _maintenance_connect_kwargs(url):
     """psycopg connect kwargs for the db-maintenance job's raw connection.
@@ -396,7 +449,7 @@ def create_app(cfg=None):
             supplied=request.headers.get("authorization","")
             if not hmac.compare_digest(supplied.encode(),("Bearer "+cfg.cron_token).encode()):
                 return JSONResponse({"detail":"Invalid or missing cron token"},status_code=401)
-        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/scanner-tm-ab-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
+        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/ema-a3-state","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/scanner-tm-ab-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
         # These exact routes enforce independent scoped credentials in their handlers.
         integration=(path=="/hooks/native/morning" or bool(re.fullmatch(r"/hooks/native/morning/[^/]+",path)) or path=="/api/integrations/context" or bool(re.fullmatch(r"/hooks/projects/futures/[^/]+/(mnq|mgc)",path)))
         # 2026-10-23: worker roles (collector/engine) serve ONLY /health.
@@ -1077,6 +1130,59 @@ a{color:#888}</style></head><body>
         except Exception:
             logging.getLogger('uvicorn.error').exception('events-export failed')
             return {'ok': False, 'error': 'Events export failed. Check server logs.'}
+
+    @app.post('/api/admin/ema-a3-state')
+    async def post_ema_a3_state(request: Request):
+        """Store the EMA Pullback A3 nightly signal-ledger state
+        (cron-token gated, CRON_TOKEN_PATHS). The nightly scan that
+        runs outside the engine (goal ema-pullback-a3-small-shares-
+        account) computes the frozen-rules signals for Josh's MANUAL
+        $2,600 shares account, forward-scores the posted signals on
+        the backtest's exit ruler, and POSTs the whole ledger here;
+        the Simple page's Swings block reads it back from the
+        'ema_a3:state' row. Display only — nothing consumes it for
+        order generation. Schema-checked and size-bounded; malformed
+        payloads are rejected, never stored."""
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse({'ok': False, 'error': 'Invalid JSON body'},
+                                status_code=400)
+        err = _ema_a3_state_error(payload)
+        if err:
+            return JSONResponse({'ok': False, 'error': err}, status_code=400)
+        record = {k: payload.get(k) for k in
+                  ("version", "as_of", "scan_date", "regime", "latest",
+                   "positions", "history", "summary")}
+        try:
+            with db.tx() as c:
+                db.put(c, "ema_a3:state", record)
+            return {'ok': True, 'stored': True,
+                    'scan_date': record.get("scan_date"),
+                    'positions': len(record.get("positions") or [])}
+        except Exception:
+            import logging
+            logging.getLogger('uvicorn.error').exception(
+                'ema-a3-state store failed')
+            return JSONResponse(
+                {'ok': False, 'error': 'Store failed. Check server logs.'},
+                status_code=500)
+
+    @app.get('/api/admin/ema-a3-state')
+    def get_ema_a3_state():
+        """Read back the stored A3 ledger state (cron-token gated) —
+        the same row the Simple page renders."""
+        try:
+            with db.tx() as c:
+                st = db.get(c, "ema_a3:state")
+            return {'ok': True, 'state': st}
+        except Exception:
+            import logging
+            logging.getLogger('uvicorn.error').exception(
+                'ema-a3-state read failed')
+            return JSONResponse(
+                {'ok': False, 'error': 'Read failed. Check server logs.'},
+                status_code=500)
 
     @app.get('/api/admin/ice-shadow-export')
     def get_ice_shadow_export(variant: str = None, symbol: str = None,

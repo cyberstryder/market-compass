@@ -653,6 +653,88 @@ def _tape(db, c, now):
 # ---------------------------------------------------------------- swings
 
 
+_EMA_A3_DRILL = "EMA Pullback A3 — shares signals (manual account)"
+
+
+def _a3_money(v):
+    try:
+        return "$" + format(float(v), ",.2f")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _ema_a3_drill(st):
+    """The A3 signal-ledger drill for the Swings block. Reads the
+    'ema_a3:state' row the nightly scan pushes (POST
+    /api/admin/ema-a3-state): latest evening's signals + $104-rule
+    skips, the SPY regime state, and the modeled scoreboard of every
+    posted signal at the frozen exit rules. A signal ledger for
+    Josh's manual account — no positions are held or ordered here."""
+    regime = st.get("regime") or {}
+    latest = st.get("latest") or {}
+    summ = st.get("summary") or {}
+    regime_txt = ("ON — SPY above its 50-day average" if regime.get("on")
+                  else "OFF — SPY below its 50-day average")
+    sigs = latest.get("signals") or []
+    if sigs:
+        parts = ["%s (close %s, stop distance %s, %s shares, risk %s)" % (
+            r.get("symbol"), _a3_money(r.get("close")),
+            _a3_money(r.get("stop_distance")), r.get("shares"),
+            _a3_money(r.get("risk_dollars"))) for r in sigs[:8]]
+        sig_txt = "; ".join(parts)
+        if len(sigs) > 8:
+            sig_txt += "; +%d more in the detail" % (len(sigs) - 8)
+    else:
+        sig_txt = "no signals"
+    skips = latest.get("skips") or []
+    skip_txt = ""
+    if skips:
+        skip_txt = " Skipped by the $104 rule: " + ", ".join(
+            "%s (%s)" % (r.get("symbol"), _a3_money(r.get("stop_distance")))
+            for r in skips[:8]) + "."
+    wr = summ.get("win_rate")
+    pf = summ.get("pf")
+    watches = (
+        "Signal ledger for Josh's manual $2,600 shares account — the "
+        "EMA Pullback A3 on its frozen rules (SPY regime gate, pullback "
+        "to the 20 EMA, bounce entry at the next session's open; the "
+        "shares backtest ran 1,014 trades at PF 1.45). Signals only — "
+        "nothing is ordered from here. As of %s: regime %s (SPY %s vs "
+        "50-day average %s). Latest evening (%s): %s.%s Modeled "
+        "scoreboard of the posted signals at the frozen exit rules "
+        "(entry at the next open, initial stop 3 × ATR, chandelier "
+        "trail 2.5 × ATR after +1R) — MODELED results, not Josh's "
+        "broker fills: %s posted · %s open · %s closed · win rate %s "
+        "· net %s · PF %s." % (
+            st.get("as_of") or "—", regime_txt,
+            _a3_money(regime.get("spy_close")),
+            _a3_money(regime.get("spy_sma50")),
+            latest.get("date") or "—", sig_txt, skip_txt,
+            summ.get("posted", 0), summ.get("open", 0),
+            summ.get("closed", 0),
+            ("%.1f%%" % wr) if wr is not None else "—",
+            _a3_money(summ.get("net")), pf if pf is not None else "—"))
+    stats = {"tracked": summ.get("closed", 0), "wins": summ.get("wins", 0),
+             "win_rate": wr, "pnl": summ.get("net")}
+    return _drill(_EMA_A3_DRILL, watches, stats)
+
+
+def _tracking_ema_a3(db, c, now):
+    """EMA Pullback A3 signal ledger — the nightly scan's stored
+    state row, served whole: regime, the latest evening's signals
+    and skips, every tracked signal's modeled lifecycle (status,
+    entry, current stop, exit, modeled P&L in $ and R), the compact
+    history, and the summary line. Display only."""
+    st = _shadow_state(db, c, 'ema_a3:state')
+    if not st:
+        return {"available": False}
+    out = {"available": True}
+    for k in ("as_of", "scan_date", "regime", "latest", "positions",
+              "history", "summary"):
+        out[k] = st.get(k)
+    return out
+
+
 def _swings(db, c, now):
     from .swing_ideas import swings
     from sqlalchemy import select, func
@@ -731,6 +813,13 @@ def _swings(db, c, now):
               "weekly scoring is stopped with its final totals frozen.",
             {"tracked": prem_n, "wins": 0, "win_rate": None,
              "pnl": prem_net if prem_n else None}))
+    # The EMA Pullback A3 signal ledger (Josh's manual shares
+    # account, revived 2026-12-16): a drill beside the closed books —
+    # their rows above are untouched. Present only once the nightly
+    # scan has pushed its first state row.
+    a3 = _shadow_state(db, c, 'ema_a3:state')
+    if a3:
+        drill.append(_ema_a3_drill(a3))
     for rule in sorted(per_rule):
         trades = per_rule[rule]
         s = _stats(trades)
@@ -749,6 +838,9 @@ def _swings(db, c, now):
         "connors_wide": {"reporting": "CLOSED 2026-12-06 — final "
                          "totals frozen (digest Shadow Books line)",
                          "closed": "2026-12-06"},
+        "ema_a3": {"as_of": a3.get("as_of"),
+                   "regime_on": (a3.get("regime") or {}).get("on"),
+                   "summary": a3.get("summary") or {}},
     }
     # The idea generator (the closed three-rule family) was retired
     # 2026-11-01; the live program is the two premium scorers above.
@@ -1708,7 +1800,66 @@ def _detail_0dte(db, c, now, name):
     return {"type": "0dte", "name": name, "title": title, "sub": sub, "items": items}
 
 
+def _detail_ema_a3(db, c, name):
+    """Per-signal detail for the A3 ledger drill: every posted
+    signal's modeled lifecycle at the frozen exit rules, newest
+    first. Modeled tracking only — not Josh's broker fills."""
+    st = _shadow_state(db, c, 'ema_a3:state')
+    items = []
+    for p in reversed(st.get("positions") or []):
+        sym = p.get("symbol") or "?"
+        status = p.get("status")
+        if status == "awaiting_entry":
+            status_txt = "Awaiting entry"
+        elif status == "open":
+            status_txt = ("Open — trailing stop active"
+                          if p.get("trail_active") else "Open — initial stop")
+        else:
+            status_txt = "Exited"
+        rows = [["Status", status_txt],
+                ["Signal", "%s · close %s" % (p.get("signal_date") or "—",
+                                              _a3_money(p.get("signal_close")))],
+                ["Stop distance", "%s (3 × ATR)" % _a3_money(p.get("stop_distance"))],
+                ["Shares", "%s (≈ %s at the signal close)" % (
+                    p.get("shares"), _a3_money(p.get("position_est")))],
+                ["Risk at entry", _a3_money(p.get("risk_dollars"))]]
+        if status == "awaiting_entry":
+            rows.append(["Modeled entry", "Next session's open"])
+        elif p.get("entry") is not None:
+            rows.append(["Modeled entry", "%s @ %s" % (
+                p.get("entry_date") or "—", _a3_money(p.get("entry")))])
+        if status == "open":
+            rows.append(["Stop for tomorrow", "%s (%s)" % (
+                _a3_money(p.get("current_stop")),
+                "trailing" if p.get("trail_active") else "initial")])
+        if status == "closed":
+            rows.append(["Exit", "%s @ %s — %s" % (
+                p.get("exit_date") or "—", _a3_money(p.get("exit_price")),
+                p.get("exit_reason") or "—")])
+            pnl = p.get("pnl_dollars")
+            pnl_r = p.get("pnl_r")
+            rows.append(["Modeled P&L", "%s (%s)" % (
+                ("$" + format(float(pnl), "+,.2f")) if pnl is not None else "—",
+                ("%+.2fR" % pnl_r) if pnl_r is not None else "—")])
+        won = status == "closed" and (p.get("pnl_dollars") or 0) > 0
+        items.append({
+            "tag": sym[:6], "title": "%s (%s)" % (sym, status_txt),
+            "sub": "Signal %s" % (p.get("signal_date") or "—"),
+            "rows": rows,
+            "result": ("win" if won else "loss") if status == "closed" else "",
+            "result_cls": ("win" if won else "loss") if status == "closed" else "",
+        })
+    return {"type": "swings", "name": name,
+            "title": "EMA Pullback A3 — signal by signal",
+            "sub": "Modeled tracking of every posted signal at the "
+                   "frozen exit rules — not Josh's broker fills. "
+                   "Newest first.",
+            "items": items}
+
+
 def _detail_swings(db, c, now, name):
+    if name == _EMA_A3_DRILL:
+        return _detail_ema_a3(db, c, name)
     from .swing_ideas import swings
     from sqlalchemy import select
     try:
@@ -2409,7 +2560,8 @@ def tracking(db, c, now):
                     ("iv_spread", _tracking_iv_spread),
                     ("predictive_zones", _tracking_predictive_zones),
                     ("session_breakout", _tracking_session_breakout),
-                    ("iceberg", _tracking_iceberg)):
+                    ("iceberg", _tracking_iceberg),
+                    ("ema_a3", _tracking_ema_a3)):
         try:
             out[key] = fn(db, c, now)
         except Exception:
