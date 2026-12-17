@@ -37,7 +37,8 @@ def test_simple_route_payload_shape_unchanged(tmp_path, monkeypatch):
     body = r.json()
     assert set(body.keys()) == {'asof', 'types', 'tracking', 'glance'}
     assert set(body['tracking'].keys()) == {
-        'futures_sweep', 'futures_week', 'mym_tom', 'stock_sweeps',
+        'futures_sweep', 'futures_sweep_overnight', 'futures_week',
+        'mym_tom', 'stock_sweeps',
         'scanner', 'trend_day', 'iv_spread', 'predictive_zones',
         'session_breakout', 'iceberg', 'ema_a3'}
 

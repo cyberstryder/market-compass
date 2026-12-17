@@ -373,6 +373,16 @@ class Config:
     # that consults it. OFF = zero sends and zero behavioural change
     # to the shadow book.
     futures_sweep_sends_enabled: bool = field(default_factory=lambda: env("FUTURES_SWEEP_SENDS_ENABLED","false")=="true")
+    # Futures Sweep OVERNIGHT forward shadow (2026-12-16, Josh;
+    # files/futures-sweep-overnight-forward-shadow-registration-
+    # 2026-12-16.md): the parent HUD transplanted to a 02:00-02:15
+    # CT London-anchor range on MES/MNQ/MYM, TRACKING only — no
+    # alerts, no sends, no interaction with the parent book. Runs
+    # as an engine pre-ICT unit only when this flag is set (set on
+    # the ENGINE only when arming the shadow); default OFF,
+    # including when the env var is absent. See
+    # compass/futures_sweep_overnight.py.
+    futures_sweep_overnight_enabled: bool = field(default_factory=lambda: env("FUTURES_SWEEP_OVERNIGHT_ENABLED","false")=="true")
     # MYM Turn-of-Month forward shadow (2026-11-18, Josh): paper /
     # measurement only — shadow-fires the frozen MYM TOM cell (the
     # 2026-11-10 Session Rules gauntlet's one passing cell) on live

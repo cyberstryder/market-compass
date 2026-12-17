@@ -1150,6 +1150,10 @@ class Engine:
         if getattr(self.cfg, 'futures_sweep', True):
             from .futures_sweep import scan as futures_sweep_scan
             fsweep_summary = self._pre_ict_unit('futures_sweep',now,lambda c: futures_sweep_scan(self.db,c,self.cfg,now))
+        fsweep_on_summary = None
+        if getattr(self.cfg, 'futures_sweep_overnight_enabled', False):
+            from .futures_sweep_overnight import scan as futures_sweep_overnight_scan
+            fsweep_on_summary = self._pre_ict_unit('futures_sweep_overnight',now,lambda c: futures_sweep_overnight_scan(self.db,c,self.cfg,now))
         tom_summary = None
         if getattr(self.cfg, 'mym_tom', True):
             from .mym_tom import scan as mym_tom_scan
@@ -1166,6 +1170,7 @@ class Engine:
                 'board_summary': board_summary,
                 'sweeps_summary': sweeps_summary,
                 'fsweep_summary': fsweep_summary,
+                'fsweep_on_summary': fsweep_on_summary,
                 'tom_summary': tom_summary}
 
     def _levels_pass(self,now):
@@ -1426,6 +1431,7 @@ class Engine:
         board_summary = _summaries.get('board_summary')
         sweeps_summary = _summaries.get('sweeps_summary')
         fsweep_summary = _summaries.get('fsweep_summary')
+        fsweep_on_summary = _summaries.get('fsweep_on_summary')
         tom_summary = _summaries.get('tom_summary')
         # VIX data feed: keep the regime keys fresh before the gating block
         # below reads them. 2026-10-23: moved out of the ICT transaction
@@ -1583,6 +1589,10 @@ class Engine:
             self.db.health('futures_sweep','running','%d roots, %d bars fed, %d open episodes' % (
                 fsweep_summary['roots'], fsweep_summary['fed'], fsweep_summary['open_episodes']),
                 first_session=fsweep_summary.get('first_session'))
+        if fsweep_on_summary and fsweep_on_summary.get('ran'):
+            self.db.health('futures_sweep_overnight','running','%d roots, %d bars fed, %d open episodes' % (
+                fsweep_on_summary['roots'], fsweep_on_summary['fed'], fsweep_on_summary['open_episodes']),
+                first_session=fsweep_on_summary.get('first_session'))
         if tom_summary and tom_summary.get('ran'):
             self.db.health('mym_tom','running','%d bars fed, %d open episodes' % (
                 tom_summary['fed'], tom_summary['open_episodes']),

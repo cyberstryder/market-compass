@@ -313,6 +313,19 @@ futures_sweep_push_outbox=Table('futures_sweep_push_outbox_v1',meta,
     Column('delivery',JSON,nullable=False))
 Index('futures_sweep_push_pending',futures_sweep_push_outbox.c.status,futures_sweep_push_outbox.c.created)
 
+# Futures Sweep OVERNIGHT forward shadow episodes
+# (compass/futures_sweep_overnight.py; 2026-12-16, Josh): the
+# parent book's sweep & reclaim transplanted to a 02:00-02:15 CT
+# London-anchor range, MES/MNQ/MYM only, silent, TRACKING only.
+# Its own table for the same reason as futures_sweep_episodes
+# above — and so the parent book's summary, which recomputes over
+# every row of ITS table, never sees an overnight episode.
+futures_sweep_overnight_episodes=Table('futures_sweep_overnight_episodes',meta,
+    Column('id',String(64),primary_key=True),Column('underlying',String(100),nullable=False),
+    Column('status',String(24),nullable=False),Column('created',Float,nullable=False),
+    Column('updated',Float,nullable=False),Column('payload',JSON,nullable=False))
+Index('futures_sweep_overnight_active',futures_sweep_overnight_episodes.c.status,futures_sweep_overnight_episodes.c.created)
+
 # MYM Turn-of-Month forward shadow episodes (compass/mym_tom.py;
 # 2026-11-18, Josh): the 2026-11-10 Session Rules gauntlet's one
 # passing cell (MYM TOM) shadow-fired on live 1-minute bars under

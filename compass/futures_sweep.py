@@ -204,11 +204,20 @@ def stress_of(net, reason, tick, mult):
 # as-written book; False = the amendment's unlimited configuration
 # (the same detector with the daily limit removed).
 
-def new_state(root, one_per_day=True, cutoff=CUTOFF):
+def new_state(root, one_per_day=True, cutoff=CUTOFF,
+              or_lo=None, or_hi=None, tw_lo=None):
     tick, tickval = PANEL[root]
     return {
         'root': root, 'tick': tick, 'tickval': tickval,
         'one_per_day': one_per_day, 'cutoff': cutoff,
+        # The session-window parameters ride in the state (the
+        # futures_sweep_overnight transplant carries its own CT
+        # window); states written before this field existed — and
+        # every parent-book state — read back the module defaults
+        # via on_bar's .get fallbacks, byte-identically.
+        'or_lo': OR_LO if or_lo is None else or_lo,
+        'or_hi': OR_HI if or_hi is None else or_hi,
+        'tw_lo': TW_LO if tw_lo is None else tw_lo,
         'fed_any': False, 'cur_date': None, 'bar_index': -1,
         'or_high': None, 'or_low': None,
         'swept_high': False, 'swept_low': False,
@@ -268,6 +277,9 @@ def on_bar(st, date, minute, o, h, l, c):
     cutoff bar, fallback at the last <= cutoff close."""
     events = []
     cutoff = st.get('cutoff') or CUTOFF
+    or_lo = st.get('or_lo', OR_LO)
+    or_hi = st.get('or_hi', OR_HI)
+    tw_lo = st.get('tw_lo', TW_LO)
     if st['cur_date'] != date:
         # A new session's first bar resolves any position the prior
         # session left open (its fallback flatten), then resets.
@@ -287,13 +299,13 @@ def on_bar(st, date, minute, o, h, l, c):
     st['last_le_close'] = c
     st['last_le_idx'] = i
 
-    if OR_LO <= minute < OR_HI:
+    if or_lo <= minute < or_hi:
         if st['or_high'] is None:
             st['or_high'], st['or_low'] = h, l
         else:
             st['or_high'] = max(st['or_high'], h)
             st['or_low'] = min(st['or_low'], l)
-    elif minute >= TW_LO:
+    elif minute >= tw_lo:
         # Sweep tracking, before the signal check on the same bar
         # (the peak/trough include the signal bar). The as-written
         # book stops tracking once its trade is taken (the HUD's
@@ -428,24 +440,28 @@ def run_bars(bars, root, one_per_day=True, cutoff=CUTOFF):
 # through the first buckets past the 11:30 cutoff (the fallback
 # trigger).
 
-def bucket_start_ts(date_str, minute):
+def bucket_start_ts(date_str, minute, tz=NY):
     d = _date.fromisoformat(date_str)
     return datetime.combine(d, _time(minute // 60, minute % 60),
-                            tzinfo=NY).timestamp()
+                            tzinfo=tz).timestamp()
 
 
-def aggregate_buckets(bars, feed_hi=FEED_HI):
+def aggregate_buckets(bars, feed_hi=FEED_HI, tz=NY, lo=None):
     """bars: ascending 1-minute dicts {ts,o,h,l,c,v} (poll_bars
     shape). Returns ascending 5-min bucket dicts {date, minute, o,
-    h, l, c, start_ts} for ET start minutes 570..feed_hi (the
-    default FEED_HI; a root running the extended configuration
-    passes EXT_FEED_HI so its afternoon buckets exist)."""
+    h, l, c, start_ts} for start minutes lo..feed_hi on the tz
+    clock (defaults: ET start minutes 570..FEED_HI; a root running
+    the extended configuration passes EXT_FEED_HI so its afternoon
+    buckets exist; the overnight transplant passes its CT window
+    and tz=CT)."""
+    if lo is None:
+        lo = OR_LO
     buckets = {}
     for b in bars:
-        dt = datetime.fromtimestamp(b['ts'], NY)
+        dt = datetime.fromtimestamp(b['ts'], tz)
         mins = dt.hour * 60 + dt.minute
         bmin = (mins // 5) * 5
-        if not (OR_LO <= bmin <= feed_hi):
+        if not (lo <= bmin <= feed_hi):
             continue
         key = (dt.date().isoformat(), bmin)
         cur = buckets.get(key)
@@ -465,7 +481,7 @@ def aggregate_buckets(bars, feed_hi=FEED_HI):
     out = []
     for b in buckets.values():
         b = dict(b)
-        b['start_ts'] = bucket_start_ts(b['date'], b['minute'])
+        b['start_ts'] = bucket_start_ts(b['date'], b['minute'], tz)
         del b['first_ts'], b['last_ts']
         out.append(b)
     out.sort(key=lambda b: (b['date'], b['minute']))

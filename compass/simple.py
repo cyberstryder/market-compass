@@ -2036,6 +2036,51 @@ def _tracking_futures_sweep(db, c, now):
     }
 
 
+_FUTURES_SWEEP_OVERNIGHT_ROOTS = ['MES', 'MNQ', 'MYM']
+_FUTURES_SWEEP_OVERNIGHT_CONFIGS = ('overnight_as_written',
+                                    'overnight_unlimited')
+
+
+def _tracking_futures_sweep_overnight(db, c, now):
+    """Futures Sweep OVERNIGHT forward shadow (registration frozen
+    2026-12-16): the parent HUD transplanted to a 02:00-02:15 CT
+    London-anchor range on MES/MNQ/MYM, tracked in two
+    configurations — overnight_as_written (one trade/session) and
+    overnight_unlimited (re-entries; the headline). TRACKING only:
+    no alerts, no sends, no interaction with the parent book.
+    Reads the module's own state row; before the module deploys,
+    the clean empty state (every root zeroed, accrual not yet
+    started)."""
+    st = _shadow_state(db, c, 'futures_sweep_overnight:state')
+    per_root = st.get('per_root') or {}
+    roots = []
+    for root in _FUTURES_SWEEP_OVERNIGHT_ROOTS:
+        entry = {"root": root}
+        for cfg_name in _FUTURES_SWEEP_OVERNIGHT_CONFIGS:
+            entry[cfg_name] = _sweep_cfg_stats(
+                (per_root.get(root) or {}).get(cfg_name))
+        roots.append(entry)
+    pooled = {cfg_name: _sweep_cfg_stats((st.get('pooled') or {}).get(cfg_name))
+              for cfg_name in _FUTURES_SWEEP_OVERNIGHT_CONFIGS}
+    counts = st.get('counts') or {}
+    return {
+        "available": bool(st),
+        "first_session": st.get('first_session'),
+        "expected_first_session": None,
+        "weeks": st.get('weeks_since_first_session'),
+        "counts": {"created": counts.get('created', 0),
+                   "open": counts.get('open', 0),
+                   "closed": counts.get('closed', 0)},
+        "roots": roots,
+        "pooled": pooled,
+        "early_flag": st.get('early_flag') or {},
+        # Verdict clock (frozen): per root, per configuration — at
+        # >= 12 weeks AND >= 50 forward trades: net > 0, PF > 1.0,
+        # stress net > 0. A PASS earns a proposal only.
+        "verdict": {"min_weeks": 12, "min_trades_per_root": 50},
+    }
+
+
 def _tracking_mym_tom(db, c, now):
     """MYM Turn-of-Month forward shadow (registration frozen
     2026-11-18): the 2026-11-10 Session Rules gauntlet's one passing
@@ -2552,6 +2597,7 @@ def tracking(db, c, now):
     blanks the page."""
     out = {}
     for key, fn in (("futures_sweep", _tracking_futures_sweep),
+                    ("futures_sweep_overnight", _tracking_futures_sweep_overnight),
                     ("futures_week", _futures_week),
                     ("mym_tom", _tracking_mym_tom),
                     ("stock_sweeps", _tracking_stock_sweeps_isolated),
