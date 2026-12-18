@@ -2119,6 +2119,50 @@ def _tracking_structural_0dte(db, c, now):
     }
 
 
+def _tracking_flip_magnet(db, c, now):
+    """Flip/Magnet multi-name paper book (registration 2026-12-18):
+    the Daily Spread recipe (flip direction, magnet-anchored
+    3-strike vertical, 5-min-close trigger) ported to QQQ, NDX
+    (QQQ-proxy levels), NVDA, AMZN, AMD, TSLA, MSFT — selection and
+    trigger stamps only here; fills/exits are tape-scored in arrears
+    by the book's own scorer, whose STATE.md carries the P&L. PLTR
+    is NOT APPLICABLE (no TM flip/magnet source) and stands in the
+    list with its reason. TRACKING only: no posts, no sends. Reads
+    the module's own state row; before the module deploys, the
+    clean empty state."""
+    st = _shadow_state(db, c, 'flip_magnet:state')
+    counts = st.get('counts') or {}
+    per_name = st.get('per_name') or {}
+    names = []
+    for name in ('QQQ', 'NDX', 'NVDA', 'AMZN', 'AMD', 'TSLA', 'MSFT',
+                 'PLTR'):
+        pn = per_name.get(name) or {}
+        names.append({
+            "name": name,
+            "applicable": pn.get('applicable', name != 'PLTR'),
+            "status": pn.get('status'),
+            "reason": pn.get('reason'),
+            "level_source": pn.get('level_source'),
+            "first_counted_session": pn.get('first_counted_session'),
+            "counted_sessions": pn.get('counted_sessions', 0),
+            "selections": pn.get('selections', 0),
+            "no_trade": pn.get('no_trade') or {},
+            "day_gaps": pn.get('day_gaps', 0),
+            "triggers": pn.get('triggers', 0)})
+    return {
+        "available": bool(st),
+        "bootstrap_at": st.get('bootstrap_at'),
+        "counts": {"day_states": counts.get('day_states', 0),
+                   "day_gaps": counts.get('day_gaps', 0),
+                   "triggers": counts.get('triggers', 0)},
+        "names": names,
+        # Verdict clock (frozen, per name): >= 40 traded days AND
+        # >= 8 weeks: net > 0, PF >= 1.20, both halves > 0. A PASS
+        # earns a proposal only.
+        "verdict": {"min_traded_days": 40, "min_weeks": 8},
+    }
+
+
 def _tracking_mym_tom(db, c, now):
     """MYM Turn-of-Month forward shadow (registration frozen
     2026-11-18): the 2026-11-10 Session Rules gauntlet's one passing
@@ -2637,6 +2681,7 @@ def tracking(db, c, now):
     for key, fn in (("futures_sweep", _tracking_futures_sweep),
                     ("futures_sweep_overnight", _tracking_futures_sweep_overnight),
                     ("structural_0dte", _tracking_structural_0dte),
+                    ("flip_magnet", _tracking_flip_magnet),
                     ("futures_week", _futures_week),
                     ("mym_tom", _tracking_mym_tom),
                     ("stock_sweeps", _tracking_stock_sweeps_isolated),

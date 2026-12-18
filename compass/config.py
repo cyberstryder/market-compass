@@ -393,6 +393,15 @@ class Config:
     # including when the env var is absent. See
     # compass/structural_0dte.py.
     structural_0dte_enabled: bool = field(default_factory=lambda: env("STRUCTURAL_0DTE_ENABLED","false")=="true")
+    # Flip/Magnet multi-name paper book (2026-12-18, Josh): the Daily
+    # Spread recipe (flip direction, magnet-anchored 3-strike vertical)
+    # ported to QQQ/NDX(proxy)/NVDA/AMZN/AMD/TSLA/MSFT, TRACKING only —
+    # selection + trigger stamps only, no posts, no sends; fills and
+    # exits are tape-scored in arrears by the book's scorer. Runs as an
+    # engine pre-ICT unit only when this flag is set (set on the ENGINE
+    # only when arming the book); default OFF, including when the env
+    # var is absent. See compass/flip_magnet.py.
+    flip_magnet_enabled: bool = field(default_factory=lambda: env("FLIP_MAGNET_ENABLED","false")=="true")
     # MYM Turn-of-Month forward shadow (2026-11-18, Josh): paper /
     # measurement only — shadow-fires the frozen MYM TOM cell (the
     # 2026-11-10 Session Rules gauntlet's one passing cell) on live

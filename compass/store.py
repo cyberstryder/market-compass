@@ -338,6 +338,17 @@ structural_0dte_episodes=Table('structural_0dte_episodes',meta,
     Column('updated',Float,nullable=False),Column('payload',JSON,nullable=False))
 Index('structural_0dte_active',structural_0dte_episodes.c.status,structural_0dte_episodes.c.created)
 
+# Flip/Magnet multi-name paper book episodes (compass/flip_magnet.py;
+# 2026-12-18, Josh): the Daily Spread recipe ported to the structural
+# 0DTE name list — selection + trigger stamps only; fills/exits are
+# tape-scored in arrears by the book's own scorer. TRACKING only,
+# silent. Its own table for the same reason as the structural book's.
+flip_magnet_episodes=Table('flip_magnet_episodes',meta,
+    Column('id',String(64),primary_key=True),Column('underlying',String(100),nullable=False),
+    Column('status',String(24),nullable=False),Column('created',Float,nullable=False),
+    Column('updated',Float,nullable=False),Column('payload',JSON,nullable=False))
+Index('flip_magnet_active',flip_magnet_episodes.c.status,flip_magnet_episodes.c.created)
+
 # MYM Turn-of-Month forward shadow episodes (compass/mym_tom.py;
 # 2026-11-18, Josh): the 2026-11-10 Session Rules gauntlet's one
 # passing cell (MYM TOM) shadow-fired on live 1-minute bars under

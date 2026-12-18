@@ -1158,6 +1158,10 @@ class Engine:
         if getattr(self.cfg, 'structural_0dte_enabled', False):
             from .structural_0dte import scan as structural_0dte_scan
             sodte_summary = self._pre_ict_unit('structural_0dte',now,lambda c: structural_0dte_scan(self.db,c,self.cfg,now))
+        fmag_summary = None
+        if getattr(self.cfg, 'flip_magnet_enabled', False):
+            from .flip_magnet import scan as flip_magnet_scan
+            fmag_summary = self._pre_ict_unit('flip_magnet',now,lambda c: flip_magnet_scan(self.db,c,self.cfg,now))
         tom_summary = None
         if getattr(self.cfg, 'mym_tom', True):
             from .mym_tom import scan as mym_tom_scan
