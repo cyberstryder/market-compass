@@ -326,6 +326,18 @@ futures_sweep_overnight_episodes=Table('futures_sweep_overnight_episodes',meta,
     Column('updated',Float,nullable=False),Column('payload',JSON,nullable=False))
 Index('futures_sweep_overnight_active',futures_sweep_overnight_episodes.c.status,futures_sweep_overnight_episodes.c.created)
 
+# Structural 0DTE forward shadow episodes (compass/structural_0dte.py;
+# 2026-12-17, Josh): forced-flow 0DTE setups (gravity ride / strike
+# rejection / unwind benchmark) on QQQ, NDXP, NVDA, PLTR, AMZN, AMD,
+# TSLA, MSFT — signal stamps only; fills/exits are tape-scored in
+# arrears by the book's own scorer. TRACKING only, silent. Its own
+# table so no other book's summary ever sees these rows.
+structural_0dte_episodes=Table('structural_0dte_episodes',meta,
+    Column('id',String(64),primary_key=True),Column('underlying',String(100),nullable=False),
+    Column('status',String(24),nullable=False),Column('created',Float,nullable=False),
+    Column('updated',Float,nullable=False),Column('payload',JSON,nullable=False))
+Index('structural_0dte_active',structural_0dte_episodes.c.status,structural_0dte_episodes.c.created)
+
 # MYM Turn-of-Month forward shadow episodes (compass/mym_tom.py;
 # 2026-11-18, Josh): the 2026-11-10 Session Rules gauntlet's one
 # passing cell (MYM TOM) shadow-fired on live 1-minute bars under

@@ -68,6 +68,7 @@ CRON_TOKEN_PATHS = {
     "/api/admin/backtest-scalp",
     "/api/admin/chain-eod-snapshot",
     "/api/admin/chain-open-snapshot",
+    "/api/admin/structural-0dte-ndx-capture",
     "/api/admin/db-maintenance",
     "/api/admin/db-maintenance-log",
     "/api/admin/db-vacuum-full",
@@ -1101,6 +1102,48 @@ a{color:#888}</style></head><body>
             import logging
             logging.getLogger('uvicorn.error').exception('chain-open-snapshot read failed')
             return {'ok': False, 'error': 'Snapshot manifest read failed. Check server logs.'}
+
+    @app.post('/api/admin/structural-0dte-ndx-capture')
+    def post_structural_0dte_ndx_capture(payload: dict):
+        """Store one morning NDXP open-interest capture for the
+        Structural 0DTE shadow (registration 2026-12-17; see
+        compass/structural_0dte.py). Cron-token gated. The capture
+        cron pulls OPRA statistics itself and posts the per-strike
+        OI + the frozen NDX/QQQ prior-close ratio; the engine reads
+        the stored row when it builds NDX's day state. Idempotent
+        per date."""
+        from .structural_0dte import NDX_CAPTURE_PREFIX, validate_capture
+        try:
+            ok, err = validate_capture(payload)
+            if not ok:
+                return {'ok': False, 'error': 'invalid capture: ' + err}
+            with db.tx() as c:
+                db.put(c, NDX_CAPTURE_PREFIX + payload['date'], payload)
+            return {'ok': True, 'date': payload['date'],
+                    'strikes': len(payload['oi'])}
+        except Exception:
+            import logging
+            logging.getLogger('uvicorn.error').exception(
+                'structural-0dte ndx capture store failed')
+            return {'ok': False,
+                    'error': 'Capture store failed. Check server logs.'}
+
+    @app.get('/api/admin/structural-0dte-ndx-capture')
+    def get_structural_0dte_ndx_capture(date: str = None):
+        """Read back one stored NDXP capture (verification)."""
+        from .market import day as _day
+        from .structural_0dte import NDX_CAPTURE_PREFIX
+        try:
+            with db.tx() as c:
+                row = db.get(c, NDX_CAPTURE_PREFIX
+                             + (date or _day(time.time())))
+            return {'ok': True, 'capture': row}
+        except Exception:
+            import logging
+            logging.getLogger('uvicorn.error').exception(
+                'structural-0dte ndx capture read failed')
+            return {'ok': False,
+                    'error': 'Capture read failed. Check server logs.'}
 
     @app.get('/api/admin/events-export')
     def get_events_export(kind: str = None, symbol: str = None,

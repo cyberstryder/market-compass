@@ -383,6 +383,16 @@ class Config:
     # including when the env var is absent. See
     # compass/futures_sweep_overnight.py.
     futures_sweep_overnight_enabled: bool = field(default_factory=lambda: env("FUTURES_SWEEP_OVERNIGHT_ENABLED","false")=="true")
+    # Structural 0DTE forward shadow (2026-12-17, Josh; registration
+    # files/structural-0dte-shadow-registration-2026-12-17.md):
+    # forced-flow 0DTE setups on QQQ/NDXP + six single names,
+    # TRACKING only — signal stamps only, no alerts, no sends; fills
+    # and exits are tape-scored in arrears by the book's scorer.
+    # Runs as an engine pre-ICT unit only when this flag is set (set
+    # on the ENGINE only when arming the shadow); default OFF,
+    # including when the env var is absent. See
+    # compass/structural_0dte.py.
+    structural_0dte_enabled: bool = field(default_factory=lambda: env("STRUCTURAL_0DTE_ENABLED","false")=="true")
     # MYM Turn-of-Month forward shadow (2026-11-18, Josh): paper /
     # measurement only — shadow-fires the frozen MYM TOM cell (the
     # 2026-11-10 Session Rules gauntlet's one passing cell) on live

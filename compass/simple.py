@@ -2081,6 +2081,44 @@ def _tracking_futures_sweep_overnight(db, c, now):
     }
 
 
+def _tracking_structural_0dte(db, c, now):
+    """Structural 0DTE forward shadow (registration 2026-12-17):
+    forced-flow 0DTE setups (S1 gravity ride, S2 strike rejection,
+    S3 unwind benchmark) on QQQ, NDXP, NVDA, PLTR, AMZN, AMD, TSLA,
+    MSFT — signal stamps only here; fills/exits are tape-scored in
+    arrears by the book's own scorer, whose STATE.md carries the
+    P&L. TRACKING only: no alerts, no sends. Reads the module's own
+    state row; before the module deploys, the clean empty state."""
+    st = _shadow_state(db, c, 'structural_0dte:state')
+    counts = st.get('counts') or {}
+    per_name = st.get('per_name') or {}
+    names = []
+    for name in ('QQQ', 'NDX', 'NVDA', 'PLTR', 'AMZN', 'AMD', 'TSLA',
+                 'MSFT'):
+        pn = per_name.get(name) or {}
+        names.append({
+            "name": name,
+            "first_counted_session": pn.get('first_counted_session'),
+            "counted_sessions": pn.get('counted_sessions', 0),
+            "day_gaps": pn.get('day_gaps', 0),
+            "signaled": pn.get('signaled', 0),
+            "by_setup": pn.get('by_setup') or {}})
+    return {
+        "available": bool(st),
+        "bootstrap_at": st.get('bootstrap_at'),
+        "counts": {"signaled": counts.get('signaled', 0),
+                   "day_states": counts.get('day_states', 0),
+                   "day_gaps": counts.get('day_gaps', 0),
+                   "feed_gaps": counts.get('feed_gaps', 0)},
+        "names": names,
+        "ndx_capture": st.get('ndx_capture'),
+        # Verdict clock (frozen, per name): >= 40 traded days AND
+        # >= 8 weeks: Ruler-A net > 0, PF >= 1.20, both halves > 0,
+        # beats the name's placebo. A PASS earns a proposal only.
+        "verdict": {"min_traded_days": 40, "min_weeks": 8},
+    }
+
+
 def _tracking_mym_tom(db, c, now):
     """MYM Turn-of-Month forward shadow (registration frozen
     2026-11-18): the 2026-11-10 Session Rules gauntlet's one passing
@@ -2598,6 +2636,7 @@ def tracking(db, c, now):
     out = {}
     for key, fn in (("futures_sweep", _tracking_futures_sweep),
                     ("futures_sweep_overnight", _tracking_futures_sweep_overnight),
+                    ("structural_0dte", _tracking_structural_0dte),
                     ("futures_week", _futures_week),
                     ("mym_tom", _tracking_mym_tom),
                     ("stock_sweeps", _tracking_stock_sweeps_isolated),
