@@ -40,7 +40,7 @@ def test_simple_route_payload_shape_unchanged(tmp_path, monkeypatch):
         'futures_sweep', 'futures_sweep_overnight', 'futures_week',
         'mym_tom', 'stock_sweeps',
         'scanner', 'trend_day', 'iv_spread', 'predictive_zones',
-        'session_breakout', 'iceberg', 'ema_a3'}
+        'session_breakout', 'iceberg', 'ema_a3', 'structural_0dte'}
 
 
 def test_simple_route_caches_within_ttl(tmp_path, monkeypatch):
