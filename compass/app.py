@@ -491,7 +491,18 @@ def create_app(cfg=None):
 
     @app.get("/health")
     def health():
-        with db.tx() as c: c.execute(text("SELECT 1"))
+        # In-process liveness ONLY — never touch the database here.
+        # 2026-12-19: this handler used to run SELECT 1 through the shared
+        # pool (store.py: pool 10+10, pool_timeout 10s). The collector's
+        # writer lanes hold every pooled connection for tens of seconds
+        # whenever Postgres stalls (checkpoint write phases of 31-37s;
+        # 2026-12-18 futures batch writes to 24.9s, lock-timeout retries),
+        # so the health checkout timed out and Railway reported a live
+        # process as "Deployment unresponsive" — 33 emails, and two
+        # deployments stopped at this gate on 2026-12-18. Worker roles
+        # serve ONLY this route, so it must answer from the process
+        # itself. Database health stays observable where it belongs: the
+        # storage-health rows and /api/state on the web role.
         return {"status":"ok","service":"market-compass","role":cfg.role,"mode":"SIMULATED",
                 "revision":os.environ.get("COMPASS_REVISION","unknown"),
                 "cron_token":bool(cfg.cron_token)}

@@ -1,0 +1,75 @@
+# 2026-12-19: /health must be in-process liveness with NO database
+# dependency. It used to run SELECT 1 through the shared pool
+# (pool 10+10, pool_timeout 10s); the collector's writer lanes hold
+# every pooled connection for tens of seconds while Postgres stalls
+# (checkpoint write phases, lock-timeout retries), so the health
+# checkout timed out and Railway reported a live collector as
+# "Deployment unresponsive" (33 emails; two deployments stopped at
+# the health gate on 2026-12-18). These tests pin the independence:
+# with the store made to fail on ANY transaction, /health still
+# answers 200 with the same body shape Railway and callers expect.
+import pytest
+from fastapi.testclient import TestClient
+from compass.config import Config
+from compass.store import Store
+from compass.app import create_app
+from compass.option_stream import OptionBuffer
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return Config(db="sqlite:///"+str(tmp_path/"web.db"), local=True, role="collector",
+        password="health-fixture-password",
+        stocks=("SPY",), futures=(), alpaca_key="", alpaca_secret="", massive="",
+        databento="", matrix="", discord="")
+
+
+def test_health_answers_while_database_is_down(cfg, monkeypatch):
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        def no_tx(self):
+            raise RuntimeError("pool exhausted: checkout timed out")
+        monkeypatch.setattr(Store, "tx", no_tx)
+        try:
+            response = client.get("/health")
+        finally:
+            monkeypatch.undo()
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "ok"
+        assert body["service"] == "market-compass"
+        assert body["role"] == "collector"
+        assert "revision" in body and "cron_token" in body
+
+
+def test_health_never_enters_a_transaction(cfg, monkeypatch):
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        entered = []
+        real_tx = Store.tx
+
+        def counting_tx(self):
+            entered.append(1)
+            return real_tx(self)
+        monkeypatch.setattr(Store, "tx", counting_tx)
+        try:
+            for _ in range(3):
+                assert client.get("/health").status_code == 200
+        finally:
+            monkeypatch.undo()
+        assert entered == []
+
+
+def test_option_buffer_default_capacity_is_bounded_and_drops_counted():
+    # The persistence-side companion bound: the option sample queue the
+    # Alpaca writer drains is finite at its production default, and
+    # overflow is a counted drop, never a raise into the stream.
+    buf = OptionBuffer()
+    assert 0 < buf.capacity < 100000
+    symbol = "O:SPY260918C00600000"
+    base = 1789486200
+    for i in range(buf.capacity + 5):
+        buf.offer(dict(ev="T", sym=symbol, t=(base + i) * 1000, p=1, s=1),
+                  {symbol}, base + i, i)
+    assert len(buf.trades) == buf.capacity
+    assert buf.dropped_trades == 5
