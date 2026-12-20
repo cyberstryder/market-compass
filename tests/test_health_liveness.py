@@ -60,6 +60,38 @@ def test_health_never_enters_a_transaction(cfg, monkeypatch):
         assert entered == []
 
 
+def test_health_hits_are_counted(cfg):
+    # 2026-12-20: every /health hit lands on the in-process probe counter
+    # the per-minute summary line reports — the visibility whose absence
+    # made the 2026-12-20 09:30 CT "unresponsive" email undiagnosable.
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        for _ in range(3):
+            assert client.get("/health").status_code == 200
+        probe = app.state.health_probe
+        assert probe["total"] == 3
+        assert probe["window_hits"] == 3
+        assert probe["window_max_ms"] >= 0
+        assert probe["boot"] > 0
+
+
+def test_health_probe_summary_line_reports_and_resets_window(cfg):
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        for _ in range(2):
+            assert client.get("/health").status_code == 200
+        line = app.state.health_probe_line()
+        assert "last_minute=2" in line
+        assert "total=2" in line
+        assert "max_ms=" in line
+        assert "boot_age_s=" in line
+        assert "role=collector" in line
+        # The window resets on emission; the cumulative total does not.
+        line2 = app.state.health_probe_line()
+        assert "last_minute=0" in line2
+        assert "total=2" in line2
+
+
 def test_option_buffer_default_capacity_is_bounded_and_drops_counted():
     # The persistence-side companion bound: the option sample queue the
     # Alpaca writer drains is finite at its production default, and

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 import os
 import hmac
 import json
@@ -206,6 +207,44 @@ def create_app(cfg=None):
     collectors=None
     worker_id=uuid.uuid4().hex
 
+    # 2026-12-20: /health probe visibility. On 2026-12-20 Railway emailed
+    # "Deployment unresponsive" (09:30 CT) for a collector deployment whose
+    # logs show continuous activity, no resource pressure and no restart —
+    # yet the app logged nothing about /health itself, so from our side the
+    # probes were invisible: we could not tell whether they ever reached
+    # the process. Count every hit in-process and emit ONE summary line
+    # per minute (health_probe_summary, spawned in the lifespan). If the
+    # per-minute count flatlines while the summary lines keep coming, the
+    # probes stopped ARRIVING (Railway/network layer); if hits keep
+    # landing, they reached the app and max_ms says how slow the slowest
+    # was. Recording is a lock plus two counters — it must never grow a
+    # dependency (no DB, no I/O) in the liveness path it observes.
+    health_probe={"boot":time.time(),"total":0,"window_hits":0,"window_max_ms":0.0}
+    health_probe_lock=threading.Lock()
+
+    def _record_health_hit(duration_ms):
+        with health_probe_lock:
+            health_probe["total"]+=1
+            health_probe["window_hits"]+=1
+            if duration_ms>health_probe["window_max_ms"]:
+                health_probe["window_max_ms"]=duration_ms
+
+    def _health_probe_line():
+        with health_probe_lock:
+            hits=health_probe["window_hits"]
+            total=health_probe["total"]
+            max_ms=health_probe["window_max_ms"]
+            health_probe["window_hits"]=0
+            health_probe["window_max_ms"]=0.0
+        return ("health probes: last_minute=%d total=%d max_ms=%.2f boot_age_s=%d role=%s"
+                %(hits,total,max_ms,time.time()-health_probe["boot"],cfg.role))
+
+    async def health_probe_summary():
+        log=logging.getLogger("uvicorn.error")
+        while True:
+            await asyncio.sleep(60)
+            log.info("%s",_health_probe_line())
+
     async def heartbeat():
         # 2026-10-23: one DB blip used to kill this task permanently and the
         # readiness page then reported a dead worker while it was running.
@@ -391,6 +430,7 @@ def create_app(cfg=None):
             if cfg.spy_timeframes_enabled:
                 spawn(lambda: SPYTimeframes(db,cfg).run(),'SPYTimeframes')
         spawn(lambda: heartbeat(),'heartbeat')
+        spawn(lambda: health_probe_summary(),'health_probe_summary')
         try:
             yield
         finally:
@@ -402,6 +442,8 @@ def create_app(cfg=None):
                 await asyncio.to_thread(db.shutdown)
 
     app=FastAPI(title="Market Compass",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app.state.health_probe=health_probe
+    app.state.health_probe_line=_health_probe_line
     # Gzip compression for API responses (cuts egress 70-80%)
     from fastapi.middleware.gzip import GZipMiddleware
     app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -503,9 +545,14 @@ def create_app(cfg=None):
         # serve ONLY this route, so it must answer from the process
         # itself. Database health stays observable where it belongs: the
         # storage-health rows and /api/state on the web role.
-        return {"status":"ok","service":"market-compass","role":cfg.role,"mode":"SIMULATED",
+        # 2026-12-20: the hit is counted for the per-minute probe summary
+        # (see health_probe above); the response body is unchanged.
+        _t0=time.perf_counter()
+        body={"status":"ok","service":"market-compass","role":cfg.role,"mode":"SIMULATED",
                 "revision":os.environ.get("COMPASS_REVISION","unknown"),
                 "cron_token":bool(cfg.cron_token)}
+        _record_health_hit((time.perf_counter()-_t0)*1000.0)
+        return body
 
     @app.get("/login",response_class=HTMLResponse)
     def login_page():
