@@ -171,3 +171,36 @@ def test_health_reports_cron_token_unconfigured(tmp_path, monkeypatch):
         assert r.json()['cron_token'] is False
     finally:
         client.__exit__(None, None, None)
+
+
+def test_structural_ndx_capture_cron_token_passes_session_guard(
+        tmp_path, monkeypatch):
+    # Regression 2026-12-21: /api/admin/structural-0dte-ndx-capture was
+    # in CRON_TOKEN_PATHS but missing from the guard's public set, so a
+    # valid cron bearer still hit the session-cookie check and the
+    # first counted NDX capture died with "Sign in required".
+    client = make_client(tmp_path, 'ndxcap', monkeypatch, token=TOKEN)
+    try:
+        path = '/api/admin/structural-0dte-ndx-capture'
+        # No bearer: rejected by the cron-token check, not the session.
+        r = client.get(path)
+        assert r.status_code == 401, (r.status_code, r.text[:200])
+        assert 'cron token' in r.text
+        headers = {'Authorization': 'Bearer ' + TOKEN}
+        payload = {
+            'date': '2026-12-21', 'oi_date': '2026-12-18',
+            # 600 strikes: the real chain payload exceeds the generic
+            # 16 KB POST cap, so this also pins the raised cap.
+            'oi': {str(10000.0 + 25 * i): {'call': 100, 'put': 200}
+                   for i in range(600)},
+            'expiries': ['2026-12-21'], 'ndx_close': 25000.0,
+            'qqq_close': 625.0, 'ratio': 40.0,
+        }
+        r = client.post(path, json=payload, headers=headers)
+        assert r.status_code == 200, (r.status_code, r.text[:300])
+        assert r.json()['ok'] is True
+        r = client.get(path + '?date=2026-12-21', headers=headers)
+        assert r.status_code == 200, (r.status_code, r.text[:300])
+        assert r.json()['capture']['date'] == '2026-12-21'
+    finally:
+        client.__exit__(None, None, None)

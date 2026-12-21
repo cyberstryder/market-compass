@@ -492,7 +492,14 @@ def create_app(cfg=None):
             supplied=request.headers.get("authorization","")
             if not hmac.compare_digest(supplied.encode(),("Bearer "+cfg.cron_token).encode()):
                 return JSONResponse({"detail":"Invalid or missing cron token"},status_code=401)
-        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/ema-a3-state","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/scanner-tm-ab-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path.startswith("/static/")
+        # CRON_TOKEN_PATHS were already bearer-checked above; they must
+        # also bypass the session-cookie check below, or a cron caller
+        # with a valid token still gets "Sign in required" (bit
+        # 2026-12-21: structural-0dte-ndx-capture was in
+        # CRON_TOKEN_PATHS but missing from this public set, so the
+        # first counted NDX capture was rejected). Deriving it from
+        # CRON_TOKEN_PATHS keeps the two lists from drifting again.
+        public=path in {"/","/health","/login","/simple","/api/simple","/api/simple/calendar","/api/simple/detail","/api/pick-check/auto","/api/admin/simple-archive-chunk","/api/admin/copy-archive-chunk","/api/admin/archive-trigger","/api/admin/archive-log","/api/admin/archive-coverage","/api/admin/archive-verify-samples","/api/admin/archive-prune-chunk","/api/admin/archive-prune-rearm","/api/admin/archive-prune-status","/api/admin/backtest-scalp","/api/admin/backtest-futures","/api/admin/chain-eod-snapshot","/api/admin/chain-open-snapshot","/api/admin/db-maintenance","/api/admin/db-maintenance-log","/api/admin/db-vacuum-full","/api/admin/db-vacuum-full-log","/api/admin/ema-a3-state","/api/admin/events-export","/api/admin/ice-shadow-export","/api/admin/predictive-zones-export","/api/admin/scanner-tm-ab-export","/api/admin/survivor-fill-verdict","/api/admin/daily-backfill","/api/admin/smoothers-rescore","/api/admin/smoothers-history-backfill","/api/admin/smoothers-board","/api/alpaca-stream-status","/api/option-stream-parity","/api/tradermatrix-intel","/api/tradermatrix-intel/refresh","/api/tradermatrix-intel/web-scrape","/api/traderspost-skips","/api/brake-shadow","/api/live-combo-scorecard","/api/iceberg-scorecard","/api/iceberg-status","/api/ice-shadow-status","/api/scanner-shadow-scorecard"} or path in CRON_TOKEN_PATHS or path.startswith("/static/")
         # These exact routes enforce independent scoped credentials in their handlers.
         integration=(path=="/hooks/native/morning" or bool(re.fullmatch(r"/hooks/native/morning/[^/]+",path)) or path=="/api/integrations/context" or bool(re.fullmatch(r"/hooks/projects/futures/[^/]+/(mnq|mgc)",path)))
         # 2026-10-23: worker roles (collector/engine) serve ONLY /health.
@@ -517,9 +524,12 @@ def create_app(cfg=None):
             # breaks same-origin form POSTs through Railway's proxy.
             if origin and not path.startswith("/api/admin/") and urlparse(origin).netloc!=request.headers.get("host"):
                 return JSONResponse({"detail":"Invalid origin"},status_code=403)
+            # The NDX capture POST carries per-strike OI for the whole
+            # NDXP chain (hundreds of strikes) and can exceed the
+            # generic 16 KB cap; it is cron-token gated above.
             try: size=int(request.headers.get("content-length","0"))
             except ValueError: return JSONResponse({"detail":"Invalid content length"},status_code=400)
-            if size>(131072 if path=="/api/native/smoothers/config" else 65536 if path=="/api/tradermatrix-intel/web-scrape" else 32768 if path.startswith("/hooks/native/morning") else 16384):
+            if size>(131072 if path=="/api/native/smoothers/config" else 262144 if path=="/api/admin/structural-0dte-ndx-capture" else 65536 if path=="/api/tradermatrix-intel/web-scrape" else 32768 if path.startswith("/hooks/native/morning") else 16384):
                 return JSONResponse({"detail":"Request too large"},status_code=413)
         response=await call_next(request)
         response.headers["X-Content-Type-Options"]="nosniff"
