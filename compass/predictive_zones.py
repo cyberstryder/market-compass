@@ -8,6 +8,15 @@ files/predictive-zones-shadow-registration-2026-12-06.md (FROZEN
 queues display-copy TRACKING cards; it never places an order, never
 touches TradersPost, and the send gate stays OFF.
 
+OVERRIDE (2026-12-22, Josh): arm C2 ONLY is wired to TradersPost
+live sends under files/predictive-zones-c2-live-send-override-
+2026-12-22.md — 2 micros, $1,500 high-water kill switch, gated by
+PREDICTIVE_ZONES_C2_SENDS_ENABLED (default OFF). The live-send
+section at the end of this module is the only send path; with the
+flag off it is inert and the shadow book above behaves byte-
+identically to the pre-override build. Arms A and C send NOTHING,
+ever. The shadow book and its verdict clock run unchanged.
+
 The system is the Part 2 backtest's port, live: entries are Josh's
 TradingView indicator "Zero-Lag Predictive Zones" Section 7, ported
 exactly (PDH/PDL same-bar sweep-and-close-back-inside, daily-anchored
@@ -1319,6 +1328,15 @@ def scan(db, c, cfg, now=None):
                                alias)
         if feed.armed_from is None:
             feed.armed_from = armed_from
+        # Live sends (2026-12-22 override): fold any dispatch
+        # outcomes stamped on the stored rows since the last pass
+        # into the feed's record copies, once, at load — during the
+        # pass the feed copies are authoritative, and the persist
+        # below must never re-read the row over a same-pass stamp.
+        for held_rec in ([feed.open_rec] if feed.open_rec else []) \
+                + ([feed.v1_open_rec] if feed.v1_open_rec else []) \
+                + list(feed.tracking.values()):
+            _refresh_live_block(db, c, cfg, held_rec)
         bars, gap = poll_bars(db, c, alias, root, feed.last_ts)
         dirty = set()
         for bar in bars:
@@ -1328,6 +1346,15 @@ def scan(db, c, cfg, now=None):
                     opened_total += 1
                     rec["discord"] = _queue_card(
                         db, c, cfg, rec, "entry", now)
+                    # Live sends (2026-12-22 override): queue the
+                    # C2 entry send in this same transaction. Inert
+                    # unless armed — see the live-send section.
+                    _maybe_queue_entry_send(db, c, cfg, rec, now)
+                elif kind == "arm_closed":
+                    # A C2 arm close is the live position's exit
+                    # (it can precede the record's own close while
+                    # arms A/C still run). Inert unless armed.
+                    _note_c2_close(db, c, cfg, rec, now)
                 elif kind == "closed":
                     rec["discord_close"] = _queue_card(
                         db, c, cfg, rec, "close", now)
@@ -1378,3 +1405,627 @@ def scan(db, c, cfg, now=None):
         "symbols": summaries, "totals": card["totals"]})
     return {"ran": True, "opened": opened_total, "symbols": summaries,
             "totals": card["totals"]}
+
+
+# ---------------------------------------------------------------------------
+# Live sends (2026-12-22, Josh's explicit override of the never-live
+# verdict gate for ARM C2 ONLY — the full record, terms, and
+# limitations live in
+# files/predictive-zones-c2-live-send-override-2026-12-22.md).
+#
+# Scope, exactly: positions of the C2 arm (the ATR-adaptive trail)
+# on MES/MNQ/MGC, 2 micros each, sent to TradersPost (Tradeify/
+# Tradovate) through the established compass/traderspost.py
+# machinery — same payload builder, same send-once claim, same
+# per-firm audit. Arms A and C send NOTHING. The arm is the unit of
+# scope: C2 positions from BOTH entry modules (control and the MNQ
+# hypothesis V1) send — the C2 figures Josh approved (279 trades,
+# +$9,311.73 at the 2026-12-22 read) are the pooled C2 across
+# modules, as the scorecard reports them.
+#
+# Gate: PREDICTIVE_ZONES_C2_SENDS_ENABLED
+# (cfg.predictive_zones_c2_sends_enabled, default OFF), independent
+# of TRADERSPOST_SENDS_ENABLED. With the flag off, every function
+# in this section is inert: nothing is queued, stamped, or
+# recorded, and the shadow book above behaves byte-identically to
+# the pre-override build.
+#
+# Mechanics mirror the Futures Sweep live-send pattern (audit #4):
+# sends are QUEUED as state rows inside the scan transaction (no
+# network I/O in the tick) and DISPATCHED after the tick commits by
+# dispatch_live_sends(), which engine.py calls beside the existing
+# dispatches. This book keeps its OWN outbox prefix: the shared
+# traderspost outbox is dispatched under the master gate, which
+# would consume these rows without sending them. The send-once
+# claim inside traderspost.send_signal / send_close_signal (keyed
+# 'entry:<record id>' / 'close:<record id>') is the shared
+# idempotency layer across both outboxes.
+#
+# Lifecycle mapping (this book's shape differs from the sweep's):
+# the live position is the RECORD; it opens when the record opens
+# (the C2 arm shares the record's entry and initial stop) and exits
+# when the C2 ARM closes — which can precede the record's own close
+# while arms A/C still run. A record whose C2 arm is 'excluded' at
+# entry (no ATR) has no C2 position and queues nothing. The entry
+# payload carries the initial stop and NO target (target=None →
+# build_payload's trailer rule substitutes the far 10R target): C2
+# has no take-profit, the trail is the exit, enforced by the close
+# send when the shadow arm exits — stop, trail-stop, session
+# flatten, whatever the reason. A data_gap C2 close still sends its
+# exit (a live position must close); its modeled net still applies
+# to the guard (the data_gap exclusion is a scoring rule, not a
+# safety rule).
+#
+# Records are dual-homed in this book — the feed state embeds the
+# open/tracking record copies AND each record persists as its own
+# state row. Dispatch stamps outcomes on the ROW between scans, so
+# the feed copy is stale by one dispatch cycle: scan() folds the
+# stored row's live_send block back into the feed copy once at feed
+# load (_refresh_live_block) — and ONLY there, because during a
+# pass the feed copy is authoritative: a mid-pass re-read would
+# revert stamps the pass itself just made. A scan write can thus
+# never clobber a dispatch outcome, nor a refresh a same-pass stamp
+# (the exits() snapshot lesson, both directions).
+#
+# Kill switch ($1,500, frozen by the override record): the sent
+# positions' cumulative MODELED P&L AT THE SEND SIZE is tracked
+# against its high-water mark in LIVE_STATE_KEY. This book's shadow
+# already models the send size (record qty 2 micros ==
+# LIVE_SEND_QTY), so the arm's modeled pnl IS the P&L at send size;
+# the guard applies net x (LIVE_SEND_QTY / record qty) — a factor
+# of 1 today — rather than the sweep's x qty (its shadow models 1
+# contract). When the drawdown from the high-water mark reaches
+# $1,500 the state is persisted as stopped, an alert fires on the
+# futures Discord route, and new entries stop being sent. EXITS
+# FOR ALREADY-OPEN SENT POSITIONS STILL SEND — the choice is
+# deliberate: a blocked exit would strand a live position past the
+# strategy's own session flatten, while an exit only reduces risk.
+# There is NO fill-confirmation loop: a send is recorded when
+# TradersPost accepts the webhook, and the guard runs on the shadow
+# book's modeled fills at the send size, not broker fills (the
+# override record states this limitation in plain words).
+#
+# Audit: every send and every skipped send for an in-scope position
+# is recorded in the events stream (kind predictive_zones, payloads
+# marked live_send=True) and stamped on the record itself
+# (live_send block), so the sends are auditable from the events
+# export and the record ledger alike.
+
+LIVE_SEND_ARM = 'C2'
+LIVE_SEND_QTY = 2
+KILL_SWITCH_DD = 1500.0
+SEND_OUTBOX_PREFIX = 'predictive_zones_tp_outbox:'
+LIVE_STATE_KEY = 'predictive_zones:live_send_state'
+LIVE_DETECTOR = 'predictive-zones'
+EVENT_KIND = 'predictive_zones'
+EVENT_SOURCE = 'predictive-zones-c2-live-v1'
+PUSH_KIND = 'predictive_zones_push'
+MAX_PUSH_ATTEMPTS = 10
+
+
+def sends_armed(cfg):
+    """The arm's own arming flag (PREDICTIVE_ZONES_C2_SENDS_ENABLED).
+    Default OFF for any cfg without the field, so an unset env can
+    never send."""
+    return bool(getattr(cfg, 'predictive_zones_c2_sends_enabled',
+                        False))
+
+
+def _live_state(db, c):
+    st = db.get(c, LIVE_STATE_KEY)
+    if not isinstance(st, dict):
+        st = {}
+    st.setdefault('cum_pnl', 0.0)
+    st.setdefault('hwm', 0.0)
+    st.setdefault('stopped', False)
+    st.setdefault('sent_count', 0)
+    st.setdefault('closed_count', 0)
+    return st
+
+
+def _send_event(db, c, rec, kind, now, extra=None):
+    """A live-send record in the book's event stream: the standard
+    envelope plus the live_send marker the audit reads."""
+    from .store import identity
+    body = {'live_send': True, 'record_id': rec['id'],
+            'symbol': rec.get('symbol'), 'root': rec.get('root'),
+            'event': kind, 'at': now}
+    body.update(extra or {})
+    db.append(c, EVENT_KIND, EVENT_SOURCE, rec.get('symbol'), now,
+              body, key=identity(EVENT_KIND, rec['id'], kind))
+
+
+def _live_trade(rec):
+    """The traderspost trade dict for a C2 position: the established
+    build_payload input shape. signal_price is the trigger bar's
+    close, which in this book IS the modeled entry fill (entries
+    book at the 15-min close). stop is the initial stop every arm
+    shares at entry; target is deliberately None — C2 has no
+    take-profit (the trail is the exit), so the payload takes
+    build_payload's trailer form (far 10R target) exactly as the
+    house trailer legs do. entry_price_source is deliberately
+    unset — the modeled fill is not a send-time quote, so the
+    payload keeps the ABSOLUTE bracket form, never the relative
+    form."""
+    return {'id': rec['id'], 'detector': LIVE_DETECTOR,
+            'symbol': rec.get('root'), 'side': rec.get('direction'),
+            'signal_price': rec.get('entry'),
+            'entry': rec.get('entry'),
+            'stop': rec.get('stop_initial'), 'target': None,
+            'qty': LIVE_SEND_QTY, 'is_first_leg': True,
+            'tick': future_spec(rec['symbol'])['tick']
+            if rec.get('symbol') else None}
+
+
+def _stamp_live_send(rec, **fields):
+    """Fold fields into the record's live_send block (in memory —
+    persistence is the caller's: the scan's dirty-record write
+    inside the scan transaction, or _dispatch_one_send's own put
+    outside it)."""
+    live = dict(rec.get('live_send') or {})
+    live.update(fields)
+    rec['live_send'] = live
+    return live
+
+
+def _refresh_live_block(db, c, cfg, rec):
+    """Fold the stored row's live_send block into the feed's copy
+    of the record (see the section header: dispatch stamps the row
+    between scans). No-op — and no read — when the book was never
+    armed and the record carries no block, so the pre-override
+    book's scan behaviour is untouched."""
+    if not sends_armed(cfg) and 'live_send' not in rec:
+        return
+    stored = db.get(c, rec['id'])
+    if isinstance(stored, dict) \
+            and isinstance(stored.get('live_send'), dict):
+        rec['live_send'] = stored['live_send']
+
+
+def _queue_send_row(db, c, row):
+    db.put(c, SEND_OUTBOX_PREFIX + row['signal_id'], row)
+
+
+def _maybe_queue_entry_send(db, c, cfg, rec, now):
+    """Entry hook, called from scan() for every freshly opened
+    record. Inert unless armed. A record whose C2 arm is not open
+    (excluded at entry — no ATR) has no C2 position and queues
+    nothing. In scope, exactly one of three outcomes is recorded on
+    the record and in the event stream: queued for dispatch, or
+    skipped with its reason (kill switch tripped / payload
+    invalid)."""
+    if not sends_armed(cfg):
+        return
+    arm = (rec.get('arms') or {}).get(LIVE_SEND_ARM) or {}
+    if arm.get('status') != 'open':
+        return
+    from . import traderspost
+    st = _live_state(db, c)
+    if st.get('stopped'):
+        _stamp_live_send(rec, status='skipped',
+                         reason='kill_switch_tripped', at=now)
+        _send_event(db, c, rec, 'live_send_entry_skipped', now,
+                    {'send_kind': 'entry', 'ok': False,
+                     'reason': 'kill_switch_tripped'})
+        return
+    trade = _live_trade(rec)
+    if not traderspost.build_payload(None, trade):
+        _stamp_live_send(rec, status='skipped',
+                         reason='invalid_payload', at=now)
+        _send_event(db, c, rec, 'live_send_entry_skipped', now,
+                    {'send_kind': 'entry', 'ok': False,
+                     'reason': 'invalid_payload'})
+        return
+    key = traderspost.signal_key_for_trade(trade)
+    _queue_send_row(db, c, {
+        'signal_id': key, 'kind': 'entry', 'status': 'queued',
+        'queued_at': now, 'record_id': rec['id'],
+        'root': rec.get('root'), 'trade': trade})
+    _stamp_live_send(rec, status='queued', signal_id=key, at=now)
+    _send_event(db, c, rec, 'live_send_entry_queued', now,
+                {'send_kind': 'entry', 'signal_id': key})
+
+
+def _guard_apply(st, net):
+    """Apply one sent position's modeled net to the guard state:
+    cumulative P&L, high-water mark, and the trip check. Returns
+    True when this close trips the switch (drawdown from the
+    high-water mark >= KILL_SWITCH_DD) and it was not already
+    stopped. Pure state math — the caller persists and alerts."""
+    st['cum_pnl'] = round((st.get('cum_pnl') or 0.0) + net, 2)
+    st['hwm'] = max(st.get('hwm') or 0.0, st['cum_pnl'])
+    st['closed_count'] = (st.get('closed_count') or 0) + 1
+    if st.get('stopped'):
+        return False
+    return (st['hwm'] - st['cum_pnl']) >= KILL_SWITCH_DD
+
+
+def _note_c2_close(db, c, cfg, rec, now):
+    """Close hook, called from scan() on every arm_closed event.
+    Acts only when the C2 arm has closed on a record that carries a
+    live_send block. For a sent (or send-queued) position: apply
+    the modeled net to the kill-switch guard (tripping persists
+    the stopped state, writes the health row, queues the Discord
+    alert, and records the trip in the event stream), then queue
+    the exit send — exits send even when the switch has tripped,
+    by the frozen choice recorded in the override. For a position
+    whose entry never sent, the exit is recorded as skipped: there
+    is nothing to close. Idempotent: a position whose exit is
+    already recorded is never re-processed."""
+    if not sends_armed(cfg):
+        return
+    # No row refresh here: dispatch never runs concurrently with a
+    # scan, so the feed copy — refreshed once at feed load — is
+    # current; re-reading the row mid-pass would revert stamps made
+    # earlier in this same pass (a bar that closes several arms
+    # emits one arm_closed event per arm, and this hook must see
+    # its own exit_status stamp on the repeats).
+    arm = (rec.get('arms') or {}).get(LIVE_SEND_ARM) or {}
+    if arm.get('status') != 'closed':
+        return
+    live = rec.get('live_send') or {}
+    status = live.get('status')
+    if status is None or live.get('exit_status'):
+        return
+    if status in ('skipped', 'failed'):
+        # The entry never reached the broker, so there is no exit
+        # to send; the skip is recorded so the position's audit
+        # trail is complete at close.
+        _stamp_live_send(rec, exit_status='skipped',
+                         exit_detail='entry send status is %s'
+                         % status)
+        _send_event(db, c, rec, 'live_send_exit_skipped', now,
+                    {'send_kind': 'exit', 'ok': False,
+                     'reason': 'entry_not_sent',
+                     'entry_status': status})
+        return
+    from . import traderspost
+    # The shadow book already models the send size (record qty ==
+    # LIVE_SEND_QTY micros), so the arm's modeled net IS the live
+    # book's net; the ratio form keeps the guard honest if either
+    # size ever changes. The $1,500 threshold is Josh's approved
+    # setting (see the section header).
+    qty_model = rec.get('qty') or QTY
+    net = round((arm.get('pnl') or 0.0) * LIVE_SEND_QTY
+                / qty_model, 2)
+    st = _live_state(db, c)
+    tripped = _guard_apply(st, net)
+    if tripped:
+        st['stopped'] = True
+        st['stopped_at'] = now
+        st['stop_reason'] = 'drawdown_from_high_water >= $1500'
+    db.put(c, LIVE_STATE_KEY, st)
+    if tripped:
+        drawdown = round(st['hwm'] - st['cum_pnl'], 2)
+        prev = db.get(c, 'health:predictive_zones_live') or {}
+        db.put(c, 'health:predictive_zones_live',
+               {**prev, 'name': 'predictive_zones_live',
+                'status': 'tripped',
+                'detail': 'kill switch tripped: drawdown $%.2f from '
+                          'high-water mark (cum $%.2f, hwm $%.2f)'
+                          % (drawdown, st['cum_pnl'], st['hwm']),
+                'checked_at': now})
+        _queue_alert_row(c, db, {
+            'record_id': rec['id'], 'type': 'kill_switch',
+            'bar_ts': arm.get('exited_at') or now,
+            'cum_pnl': st['cum_pnl'], 'hwm': st['hwm'],
+            'drawdown': drawdown, 'limit': KILL_SWITCH_DD})
+        _send_event(db, c, rec, 'live_kill_switch_tripped', now,
+                    {'cum_pnl': st['cum_pnl'], 'hwm': st['hwm'],
+                     'drawdown': drawdown, 'limit': KILL_SWITCH_DD})
+    key = traderspost.close_key(rec['id'])
+    _queue_send_row(db, c, {
+        'signal_id': key, 'kind': 'close', 'status': 'queued',
+        'queued_at': now, 'record_id': rec['id'],
+        'root': rec.get('root'), 'reason': arm.get('exit_reason')})
+    _stamp_live_send(rec, exit_status='queued', exit_signal_id=key)
+    _send_event(db, c, rec, 'live_send_exit_queued', now,
+                {'send_kind': 'exit', 'signal_id': key,
+                 'reason': arm.get('exit_reason')})
+
+
+def _load_record(db, c, record_id):
+    row = db.get(c, record_id)
+    return row if isinstance(row, dict) else None
+
+
+def _finish_send_row(db, row, ok, detail):
+    try:
+        with db.tx() as c:
+            cur = db.get(c, SEND_OUTBOX_PREFIX + row['signal_id'])
+            if isinstance(cur, dict):
+                cur = dict(cur)
+                cur.update(status='done', ok=bool(ok),
+                           detail=str(detail)[:300],
+                           dispatched_at=time.time())
+                db.put(c, SEND_OUTBOX_PREFIX + row['signal_id'], cur)
+    except Exception:
+        pass
+
+
+def dispatch_live_sends(cfg, db, limit=50):
+    """Dispatch queued Predictive Zones C2 live sends. Call OUTSIDE
+    any DB transaction — engine.py calls this right after the tick
+    commits, beside the existing TradersPost dispatch. Inert
+    (returns 0, reads nothing) unless the arm is armed.
+
+    Entries go through traderspost.send_signal with the arm's own
+    gate (gate=True: PREDICTIVE_ZONES_C2_SENDS_ENABLED replaces the
+    master gate for this arm only); closes through
+    send_close_signal with ref = the record id (send-once). A close
+    whose entry never sent is NOT transmitted — the recorded entry
+    outcome decides — and is recorded as skipped. Every outcome is
+    written onto the record, the outbox row, and the book's event
+    stream.
+    """
+    if not sends_armed(cfg):
+        return 0
+    try:
+        with db.tx() as c:
+            rows = db.prefix(c, SEND_OUTBOX_PREFIX)
+    except Exception:
+        return 0
+    pending = [r for r in rows.values()
+               if isinstance(r, dict) and r.get('status') == 'queued']
+    # Entries before closes on a queued_at tie: a position that
+    # opened and C2-closed inside one scan pass queues both rows
+    # with the same timestamp, and its close may only dispatch after
+    # its entry's outcome is recorded.
+    pending.sort(key=lambda r: (r.get('queued_at') or 0,
+                                0 if r.get('kind') == 'entry' else 1))
+    done = 0
+    for row in pending[:limit]:
+        try:
+            _dispatch_one_send(cfg, db, row)
+        except Exception as e:
+            _finish_send_row(db, row, False,
+                             'dispatch error: %s: %s'
+                             % (type(e).__name__, str(e)[:200]))
+        done += 1
+    return done
+
+
+def _dispatch_one_send(cfg, db, row):
+    """Dispatch one queued send row (see dispatch_live_sends). A
+    failure on one row never strands the others: the caller catches,
+    finishes the row as failed, and moves on."""
+    from . import traderspost
+    record_id = row.get('record_id')
+    try:
+        with db.tx() as c:
+            rec = _load_record(db, c, record_id)
+    except Exception:
+        rec = None
+    if rec is None:
+        _finish_send_row(db, row, False, 'record missing')
+        return
+    now = time.time()
+    if row.get('kind') == 'entry':
+        ok, msg = traderspost.send_signal(
+            cfg, db, row.get('trade') or {}, gate=True)
+        with db.tx() as c:
+            cur = _load_record(db, c, record_id)
+            if cur is not None:
+                _stamp_live_send(
+                    cur, status='sent' if ok else 'failed',
+                    detail=str(msg)[:300], dispatched_at=now)
+                db.put(c, cur['id'], cur)
+                _send_event(db, c, cur,
+                            'live_send_entry', now,
+                            {'send_kind': 'entry', 'ok': bool(ok),
+                             'detail': str(msg)[:300],
+                             'signal_id': row['signal_id']})
+                if ok:
+                    st = _live_state(db, c)
+                    st['sent_count'] = (st.get('sent_count') or 0) + 1
+                    db.put(c, LIVE_STATE_KEY, st)
+        _finish_send_row(db, row, ok, msg)
+        return
+    entry_status = (rec.get('live_send') or {}).get('status')
+    if entry_status != 'sent':
+        msg = ('exit not sent: entry send status is %s'
+               % entry_status)
+        with db.tx() as c:
+            cur = _load_record(db, c, record_id)
+            if cur is not None:
+                _stamp_live_send(
+                    cur, exit_status='skipped', exit_detail=msg)
+                db.put(c, cur['id'], cur)
+                _send_event(db, c, cur,
+                            'live_send_exit_skipped', now,
+                            {'send_kind': 'exit', 'ok': False,
+                             'reason': 'entry_not_sent',
+                             'detail': msg})
+        _finish_send_row(db, row, False, msg)
+        return
+    ok, msg = traderspost.send_close_signal(
+        cfg, db, row.get('root', ''), ref=record_id, gate=True)
+    with db.tx() as c:
+        cur = _load_record(db, c, record_id)
+        if cur is not None:
+            _stamp_live_send(
+                cur, exit_status='sent' if ok else 'failed',
+                exit_detail=str(msg)[:300],
+                exit_dispatched_at=now)
+            db.put(c, cur['id'], cur)
+            _send_event(db, c, cur,
+                        'live_send_exit', now,
+                        {'send_kind': 'exit', 'ok': bool(ok),
+                         'detail': str(msg)[:300],
+                         'signal_id': row['signal_id'],
+                         'reason': row.get('reason')})
+    _finish_send_row(db, row, ok, msg)
+
+
+# ------------------------------------------------- kill-switch alert --
+# The trip alert rides the book's own narrow outbox to the futures
+# Discord route (the futures_sweep_push pattern): queued inside the
+# scan transaction, drained by run_push below. The book's display
+# TRACKING cards keep their separate ICT-channel path, untouched.
+
+def _money(x):
+    if x is None:
+        return '—'
+    return ('+$' if x >= 0 else '-$') + format(abs(x), ',.2f')
+
+
+def format_kill_switch_message(payload):
+    """The live-send kill switch tripping (2026-12-22 override): an
+    OPERATIONAL alert on the futures route, not a shadow alert — it
+    fires only when C2 live sends were armed and the sent book's
+    modeled drawdown from its high-water mark reached the $1,500
+    limit. New entries stop; exits for open sent positions still
+    send (see the live-send section)."""
+    lines = [
+        '🛑 **PREDICTIVE ZONES C2 LIVE SENDS STOPPED — KILL SWITCH '
+        'TRIPPED**',
+        'Sent book (arm C2, MES/MNQ/MGC, 2 micros): cumulative '
+        'modeled P&L at send size `%s`, high-water mark `%s` — '
+        'drawdown `%s` reached the `$1,500` limit.' % (
+            _money(payload.get('cum_pnl')), _money(payload.get('hwm')),
+            _money(payload.get('drawdown'))),
+        'New live entries are STOPPED. Exits for already-open sent '
+        'positions still send. Re-arming is manual only.',
+        '_Modeled P&L of sent positions (no fill confirmation) — '
+        'override record: predictive-zones-c2-live-send-override-'
+        '2026-12-22._',
+    ]
+    return {'content': '\n'.join(lines)[:1900],
+            'username': 'Predictive Zones Live',
+            'allowed_mentions': {'parse': []}}
+
+
+ALERT_FORMATTERS = {'kill_switch': format_kill_switch_message}
+
+
+def _queue_alert_row(c, db, payload):
+    """Insert one kill-switch alert into the book's own outbox on
+    the caller's connection (the scan transaction: the alert
+    commits or rolls back with the record write it describes)."""
+    from .store import identity, predictive_zones_push_outbox
+    row_id = identity('pz-push-v1', payload.get('record_id', ''),
+                      payload.get('type', ''),
+                      payload.get('bar_ts', 0))
+    c.execute(db.insert(predictive_zones_push_outbox).values(
+        id=row_id, status='pending', created=time.time(),
+        payload=payload, delivery={'attempts': 0})
+        .on_conflict_do_nothing(index_elements=['id']))
+    return row_id
+
+
+def push_destination(cfg):
+    """The futures route destination (url, mode) via the routing
+    layer's own resolver; url None when the route is unconfigured."""
+    from .alert_routes import destination
+    url, mode = destination(cfg, 'futures')
+    return (url if url else None), mode
+
+
+def deliver_one_push(db, client, url, now=None,
+                     max_attempts=MAX_PUSH_ATTEMPTS):
+    """Attempt one pending kill-switch alert. Mirrors the fixed
+    ict_push / futures_sweep drainer semantics: any local failure
+    fails the row with the cause recorded — never strands a row in
+    'sending', never raises into the loop. Returns True if a row
+    was attempted."""
+    import re
+
+    import httpx
+    from sqlalchemy import select, update
+
+    from .store import predictive_zones_push_outbox as outbox
+    if not url or not re.fullmatch(
+            r'https://discord\.com/api/webhooks/[0-9]+/[A-Za-z0-9_.-]+',
+            url):
+        return False
+    now = time.time() if now is None else now
+    with db.tx() as c:
+        row = c.execute(select(outbox)
+                        .where(outbox.c.status == 'pending')
+                        .order_by(outbox.c.created).limit(1)
+                        ).mappings().first()
+        if not row:
+            return False
+        d = dict(row['delivery'])
+        if d.get('next_attempt') and now < d['next_attempt']:
+            return False
+        d['attempts'] = d.get('attempts', 0) + 1
+        c.execute(update(outbox)
+                  .where(outbox.c.id == row['id'])
+                  .values(status='sending', delivery=d))
+        job = dict(row, delivery=d)
+
+    status = 'failed'
+    try:
+        formatter = ALERT_FORMATTERS[job['payload'].get('type')]
+        resp = client.post(url, params={'wait': 'true'},
+                           json=formatter(job['payload']))
+        if 200 <= resp.status_code < 300:
+            status = 'delivered'
+        elif resp.status_code == 429:
+            status = 'pending'
+            try:
+                delay = max(1, min(3600, float(
+                    resp.json().get('retry_after', 30))))
+            except Exception:
+                delay = 30
+            job['delivery']['next_attempt'] = now + delay
+        elif resp.status_code >= 500:
+            status = 'pending'
+            job['delivery']['next_attempt'] = now + 30
+    except httpx.HTTPError:
+        status = 'pending'
+        job['delivery']['next_attempt'] = now + 30
+    except Exception as e:
+        job['delivery']['error'] = '%s: %s' % (
+            type(e).__name__, str(e)[:200])
+
+    if status == 'pending' \
+            and job['delivery'].get('attempts', 0) >= max_attempts:
+        status = 'failed'
+
+    with db.tx() as c:
+        c.execute(update(outbox)
+                  .where(outbox.c.id == job['id'])
+                  .values(status=status, delivery=job['delivery']))
+    if status == 'delivered':
+        db.health(PUSH_KIND, 'delivered',
+                  'Predictive Zones kill-switch alert confirmed by '
+                  'Discord', now)
+    elif status == 'failed':
+        db.health(PUSH_KIND, 'error',
+                  'kill-switch alert delivery failed: %s'
+                  % job['delivery'].get('error',
+                                        'attempts exhausted'))
+    return True
+
+
+async def run_push(db, cfg):
+    """Drainer loop for the kill-switch alerts (own outbox, futures
+    route destination). Never raises out of the loop."""
+    import asyncio
+    import logging
+
+    import httpx
+    with httpx.Client(timeout=10, follow_redirects=False) as client:
+        while True:
+            try:
+                if bool(getattr(cfg, 'predictive_zones', False)):
+                    url, mode = push_destination(cfg)
+                    if url:
+                        await asyncio.to_thread(
+                            deliver_one_push, db, client, url)
+                    else:
+                        db.health(PUSH_KIND, 'not_configured',
+                                  'futures route has no webhook; '
+                                  'kill-switch alerts stay queued')
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                try:
+                    db.health(PUSH_KIND, 'error', type(e).__name__)
+                except Exception:
+                    pass
+                logging.getLogger('uvicorn.error').exception(
+                    'predictive_zones: alert drain failed')
+            await asyncio.sleep(2)

@@ -1576,6 +1576,16 @@ class Engine:
         except Exception:
             logging.getLogger('uvicorn.error').exception(
                 'Futures Sweep live-send dispatch failed')
+        # Predictive Zones C2 live sends (2026-12-22 override): the
+        # arm's own outbox, dispatched under its own gate
+        # (PREDICTIVE_ZONES_C2_SENDS_ENABLED) — inert and read-free
+        # while the flag is off. Same post-commit rule as above.
+        try:
+            from . import predictive_zones as _predictive_zones
+            _predictive_zones.dispatch_live_sends(self.cfg, self.db)
+        except Exception:
+            logging.getLogger('uvicorn.error').exception(
+                'Predictive Zones C2 live-send dispatch failed')
         if magnet_summary and magnet_summary.get('ran'):
             self.db.health('apex_magnet','running','%d symbols in radius, %d excluded' % (
                 magnet_summary['symbols'], sum(magnet_summary['excluded'].values())))

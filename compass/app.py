@@ -337,6 +337,15 @@ def create_app(cfg=None):
                 # drainer runs here.
                 from .futures_sweep import run_push as run_futures_sweep_push
                 spawn(lambda: run_futures_sweep_push(db,cfg),'run_futures_sweep_push')
+            if cfg.predictive_zones:
+                # Predictive Zones C2 live sends (2026-12-22
+                # override): the scorer/send machinery is an engine
+                # pre-ICT unit + post-commit dispatch
+                # (compass/engine.py); only the kill-switch alert
+                # drainer (futures route) runs here. The book's
+                # TRACKING cards keep their ICT-channel path.
+                from .predictive_zones import run_push as run_predictive_zones_push
+                spawn(lambda: run_predictive_zones_push(db,cfg),'run_predictive_zones_push')
             if cfg.daily_spread:
                 # Daily Spread paper book (2026-12-13): the book itself
                 # is an engine pre-ICT unit (compass/engine.py); only

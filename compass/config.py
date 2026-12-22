@@ -373,6 +373,17 @@ class Config:
     # that consults it. OFF = zero sends and zero behavioural change
     # to the shadow book.
     futures_sweep_sends_enabled: bool = field(default_factory=lambda: env("FUTURES_SWEEP_SENDS_ENABLED","false")=="true")
+    # Predictive Zones C2 LIVE sends (2026-12-22, Josh's explicit
+    # override of the never-live verdict gate for this arm only —
+    # see files/predictive-zones-c2-live-send-override-2026-12-22.md):
+    # arm C2's MES/MNQ/MGC positions send to TradersPost when — and
+    # only when — this flag is set. Default OFF, including when the
+    # env var is absent. Independent of TRADERSPOST_SENDS_ENABLED:
+    # this arm carries its own gate, and the live-send section of
+    # compass/predictive_zones.py is the only caller that consults
+    # it. OFF = zero sends and zero behavioural change to the
+    # shadow book.
+    predictive_zones_c2_sends_enabled: bool = field(default_factory=lambda: env("PREDICTIVE_ZONES_C2_SENDS_ENABLED","false")=="true")
     # Futures Sweep OVERNIGHT forward shadow (2026-12-16, Josh;
     # files/futures-sweep-overnight-forward-shadow-registration-
     # 2026-12-16.md): the parent HUD transplanted to a 02:00-02:15
