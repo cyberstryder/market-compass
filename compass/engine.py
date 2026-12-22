@@ -858,8 +858,14 @@ class Engine:
                                      'status': 'option_setup_new',
                                  }},
                                 'option-setup-entry:'+trial)
+                        # published records whether the option_setup_new
+                        # append above actually happened (it runs iff
+                        # eligible, and reaching this line means it did):
+                        # diagnostics only (2026-12-22 funnel success-path
+                        # recording), read by the mirrored selection events.
                         audit.update(status='observed',reason='Independent 0DTE observation recorded',
-                            selected_contract=o['symbol'],selected_quote_evidence=evidence,setup_trial_id=trial)
+                            selected_contract=o['symbol'],selected_quote_evidence=evidence,setup_trial_id=trial,
+                            published=bool(eligible))
                         return True
                     rejected.append({**evidence,'reason':'Independent study disabled'})
                     continue

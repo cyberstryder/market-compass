@@ -706,11 +706,29 @@ class Scanner:
                 if not research_only: engine.alert(c,symbol,{**alert_context(signal),'status':'options_skipped','reason':reason,'parent_signal':signal['id']},'pending-option-expired:'+signal['id'])
             elif fresh(quote,now,quote_bound) and abs((quote['bid']+quote['ask'])/2-signal['signal_price'])<=signal.get('context',{}).get('atr14',float('inf'))*ENTRY_TOLERANCE_ATR:
                 audit={'scan_started_at':scan_started_at,'underlying_checked_at':now}
-                if engine.options(c,signal,now,quiet=True,diagnostics=audit,pending_expires_at=pending.get('expires_at'),**({'research_only':True} if research_only else {})):
+                selected=engine.options(c,signal,now,quiet=True,diagnostics=audit,pending_expires_at=pending.get('expires_at'),**({'research_only':True} if research_only else {}))
+                if selected:
                     pending.update(status='observed' if research_only else 'entered',updated_at=now)
                 if research_only:
-                    pending.update(last_selection=audit,updated_at=now)
-                    self.db.put(c,key,pending)
+                    # Success-path recording (2026-12-22, funnel-silence
+                    # diagnosis): research audits were the one outcome
+                    # never mirrored to events -- a successful selection
+                    # lived only in this state row, which no API serves,
+                    # so the records could not distinguish 'no eligible
+                    # selection occurred' from 'selection occurred but
+                    # notify_eligible was false' from 'study.start
+                    # excluded it'. Mirror every research audit through
+                    # the same save/append path as non-research pendings
+                    # (its signature/5s dedupe bounds the volume), and
+                    # on selection emit the terminal 'observed' event
+                    # unconditionally: the transition must persist even
+                    # when the audit signature matches the prior attempt.
+                    self.save_option_diagnostic(c,key,pending,audit,now,quote)
+                    if selected:
+                        pending.update(last_selection=audit,updated_at=now)
+                        self.db.put(c,key,pending)
+                        self.append_selection_diagnostic(c,key,pending,audit,now,
+                            final=True,terminal_status='observed')
                 else:
                     self.save_option_diagnostic(c,key,pending,audit,now,quote)
             else:
@@ -746,19 +764,30 @@ class Scanner:
             self.db.put(c,key,pending)
             self.append_selection_diagnostic(c,key,pending,audit,now)
 
-    def append_selection_diagnostic(self,c,key,pending,audit,now,final=False,expiry_reason=None):
+    def append_selection_diagnostic(self,c,key,pending,audit,now,final=False,expiry_reason=None,terminal_status=None):
         # Recording only (2026-10-31): mirror the selection audit into the
         # events table so a selection-window death is attributable through
         # /api/admin/events-export (kind+symbol) instead of living only in
         # pending state rows no API serves. The state-row write in
         # save_option_diagnostic stays exactly as it was; this emission is
         # additional and feeds back into no decision.
+        # funnel-recording-v2 (2026-12-22): the payload also carries the
+        # eligibility inputs and outcome the success path consults --
+        # notify_eligible (read off the pending's signal, exactly what
+        # Engine.options reads), the study trial id, whether the
+        # option_setup_new publication append happened (recorded in the
+        # audit at the append site), and terminal_status ('observed'
+        # when a research pending leaves the waiting set via selection).
         signal=pending.get('signal') or {}
         audit=audit or {}
-        payload={'version':'funnel-recording-v1','pending_key':key,
+        payload={'version':'funnel-recording-v2','pending_key':key,
             'signal_id':signal.get('id'),'strategy':signal.get('strategy'),
             'research_only':bool(pending.get('research_only')),
+            'notify_eligible':bool(signal.get('notify_eligible')),
             'final':final,'expiry_reason':expiry_reason,
+            'terminal_status':terminal_status,
+            'setup_trial_id':audit.get('setup_trial_id'),
+            'published':bool(audit.get('published')),
             'audit_at':audit.get('at'),'audit_status':audit.get('status'),
             'audit_reason':audit.get('reason'),
             'chain_age_seconds':audit.get('chain_age_seconds'),
