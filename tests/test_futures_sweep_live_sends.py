@@ -452,3 +452,134 @@ def test_gate_param_book_gate_sends(db, posts):
     ok, msg = traderspost.send_signal(cfg, db, _trade(), gate=True)
     assert ok is True and 'Duplicate suppressed' in msg
     assert len(posts) == 2
+
+
+# ---------------------------------------------------------------------------
+# 6. The live-order Discord cards (2026-12-23): a dispatched send —
+#    and ONLY a dispatched send — queues one loud card on the push
+#    outbox, so a reader can tell an actual order from a shadow
+#    measurement. Skips get no card; a card-queue failure changes
+#    nothing about the send.
+
+def _push_payloads(db):
+    with db.tx() as c:
+        return c.execute(select(
+            futures_sweep_push_outbox.c.payload)).scalars().all()
+
+
+def _live_cards(db, card_type):
+    return [a for a in _push_payloads(db) if a.get('type') == card_type]
+
+
+def test_live_entry_card_queued_on_successful_send(db, posts):
+    cfg = _cfg(armed=True)
+    p = _episode('ep-card-1', 'MES', 'unlimited')
+    _insert(db, p)
+    with db.tx() as c:
+        fs._maybe_queue_entry_send(db, c, cfg, p, 1_700_000_000)
+    assert dispatch_live_sends(cfg, db) == 1
+    assert len(posts) == 1
+    # Exactly one card in the whole push outbox: the live entry.
+    assert len(_push_payloads(db)) == 1
+    cards = _live_cards(db, 'live_entry')
+    assert len(cards) == 1
+    card = cards[0]
+    assert card['episode_id'] == 'ep-card-1'
+    assert card['ok'] is True
+    msg = fs.FORMATTERS['live_entry'](card)
+    assert msg['username'] == 'Futures Sweep Live'
+    assert 'LIVE ORDER SENT' in msg['content']
+    assert 'LONG MES' in msg['content']
+    assert '2 micros' in msg['content']
+    assert '100.25' in msg['content']      # modeled entry fill
+    assert '99.00' in msg['content']       # stop
+    assert '101.50' in msg['content']      # target
+
+
+def test_live_entry_card_on_failed_send(db, posts, monkeypatch):
+    cfg = _cfg(armed=True)
+    monkeypatch.setattr(traderspost, 'send_signal',
+                        lambda *a, **k: (False, 'boom failure'))
+    p = _episode('ep-card-2', 'MNQ', 'unlimited', side='short')
+    _insert(db, p)
+    with db.tx() as c:
+        fs._maybe_queue_entry_send(db, c, cfg, p, 1_700_000_000)
+    assert dispatch_live_sends(cfg, db) == 1
+    eps = {e['id']: e for e in _episodes(db)}
+    assert eps['ep-card-2']['live_send']['status'] == 'failed'
+    cards = _live_cards(db, 'live_entry')
+    assert len(cards) == 1
+    assert cards[0]['ok'] is False
+    content = fs.FORMATTERS['live_entry'](cards[0])['content']
+    assert 'LIVE ORDER FAILED' in content
+    assert 'Failure: boom failure' in content
+    assert 'SHORT MNQ' in content
+
+
+def test_live_exit_card_queued_on_successful_close(db, posts):
+    cfg = _cfg(armed=True)
+    p = _sent_episode('ep-card-3')
+    _insert(db, p)
+    _close_it(db, cfg, p, -10.0)           # reason 'flatten'
+    assert dispatch_live_sends(cfg, db) == 1
+    assert len(posts) == 1
+    cards = _live_cards(db, 'live_exit')
+    assert len(cards) == 1
+    card = cards[0]
+    assert card['episode_id'] == 'ep-card-3'
+    assert card['ok'] is True
+    assert card['reason'] == 'flatten'     # the row's raw reason
+    msg = fs.FORMATTERS['live_exit'](card)
+    assert msg['username'] == 'Futures Sweep Live'
+    assert 'LIVE ORDER SENT' in msg['content']
+    assert 'MES · reason: cutoff' in msg['content']
+    assert '100.00' in msg['content']      # modeled exit fill
+    # Modeled P&L at send size: -10 modeled x 2 micros.
+    assert '-$20.00' in msg['content']
+
+
+def test_no_live_card_when_exit_skipped(db, posts):
+    cfg = _cfg(armed=True)
+    p = _episode('ep-card-4', 'MES', 'unlimited')
+    p['live_send'] = {'status': 'failed',
+                      'signal_id': 'entry:ep-card-4'}
+    _insert(db, p)
+    with db.tx() as c:
+        db.put(c, SEND_OUTBOX_PREFIX + 'close:ep-card-4',
+               {'signal_id': 'close:ep-card-4', 'kind': 'close',
+                'status': 'queued', 'queued_at': 1,
+                'episode_id': 'ep-card-4', 'root': 'MES',
+                'reason': 'stop'})
+    assert dispatch_live_sends(cfg, db) == 1
+    assert posts == []
+    # The skip is recorded in the event stream but sends nothing —
+    # and queues NO live-order card of either kind.
+    assert len(_events_of(db, 'live_send_exit_skipped')) == 1
+    assert _live_cards(db, 'live_entry') == []
+    assert _live_cards(db, 'live_exit') == []
+
+
+def test_live_card_queue_failure_leaves_dispatch_unchanged(
+        db, posts, monkeypatch):
+    cfg = _cfg(armed=True)
+
+    def boom(db_, cfg_, payload):
+        raise RuntimeError('outbox unavailable')
+
+    monkeypatch.setattr(fs, 'queue_alert', boom)
+    p = _episode('ep-card-5', 'MES', 'unlimited')
+    _insert(db, p)
+    with db.tx() as c:
+        fs._maybe_queue_entry_send(db, c, cfg, p, 1_700_000_000)
+    assert dispatch_live_sends(cfg, db) == 1
+    # The send itself went out and was recorded exactly as before.
+    assert len(posts) == 1
+    eps = {e['id']: e for e in _episodes(db)}
+    assert eps['ep-card-5']['live_send']['status'] == 'sent'
+    rows = _outbox(db)
+    assert len(rows) == 1
+    row = list(rows.values())[0]
+    assert row['status'] == 'done' and row['ok'] is True
+    assert len(_events_of(db, 'live_send_entry')) == 1
+    # And no card landed (the queue was down) — silently.
+    assert _push_payloads(db) == []

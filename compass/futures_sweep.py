@@ -107,6 +107,7 @@ import logging
 import time
 import uuid
 from datetime import date as _date, datetime, time as _time
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import select, update
@@ -619,9 +620,94 @@ def format_kill_switch_message(payload):
             'allowed_mentions': {'parse': []}}
 
 
+_CT = ZoneInfo('America/Chicago')
+
+
+def _ct_stamp(ts):
+    """'Wed 08:57 CT' for a unix timestamp — the live-order cards
+    carry their dispatch time so a reader can match the card to
+    the send (and to the broker's own order timestamps)."""
+    try:
+        return datetime.fromtimestamp(float(ts), _CT).strftime(
+            '%a %H:%M CT')
+    except (TypeError, ValueError, OverflowError, OSError):
+        return '?'
+
+
+def format_live_entry_message(payload):
+    """A REAL Futures Sweep entry send (2026-12-23): the loud
+    counterpart to the shadow cards. Every shadow card says 'no
+    order was placed' and the actual TradersPost sends had no card
+    at all, so from Discord alone a reader could not tell which
+    alerts were orders — this card is posted only when a live
+    entry send is dispatched (sent or failed), in plain words."""
+    ok = bool(payload.get('ok'))
+    lines = [
+        '🔴 **LIVE ORDER SENT — FUTURES SWEEP ENTRY**' if ok else
+        '⚠️ **LIVE ORDER FAILED — FUTURES SWEEP ENTRY**',
+        '%s %s · %d micros · unlimited' % (
+            _side_label(payload.get('side')),
+            payload.get('symbol', '?'), LIVE_SEND_QTY),
+        'Entry (modeled) `$%s` · Stop `$%s` · Target `$%s`' % (
+            _fmt_num(payload.get('entry_fill')),
+            _fmt_num(payload.get('stop')),
+            _fmt_num(payload.get('target'))),
+        'Sent via TradersPost → Tradeify/Tradovate · %s' % _ct_stamp(
+            payload.get('sent_at', payload.get('bar_ts'))),
+    ]
+    if not ok:
+        lines.append('Failure: %s' % (payload.get('detail')
+                                      or 'unknown'))
+        lines.append('_Live order — the send FAILED, so nothing '
+                     'was placed. Compass has no fill-confirmation '
+                     'loop; fills show at Tradovate._')
+    else:
+        lines.append('_Live order — this one was placed with the '
+                     'broker. Compass has no fill-confirmation '
+                     'loop; fills show at Tradovate._')
+    return {'content': '\n'.join(lines)[:1900],
+            'username': 'Futures Sweep Live',
+            'allowed_mentions': {'parse': []}}
+
+
+def format_live_exit_message(payload):
+    """A REAL Futures Sweep exit send (2026-12-23): the exit
+    counterpart to format_live_entry_message — posted only when a
+    live exit send is dispatched (sent or failed) for an episode
+    whose entry actually sent. Prices and P&L are the book's
+    modeled figures at the send size, not broker fills."""
+    ok = bool(payload.get('ok'))
+    reason = REASON_TYPE.get(payload.get('reason'),
+                             str(payload.get('reason', '?')))
+    lines = [
+        '🔴 **LIVE ORDER SENT — FUTURES SWEEP EXIT**' if ok else
+        '⚠️ **LIVE ORDER FAILED — FUTURES SWEEP EXIT**',
+        '%s · reason: %s' % (payload.get('symbol', '?'), reason),
+        'Modeled exit `$%s` · modeled P&L **%s** at send size '
+        '(%d micros)' % (
+            _fmt_num(payload.get('exit_fill')),
+            _money(payload.get('net_live')), LIVE_SEND_QTY),
+        'Sent via TradersPost → Tradeify/Tradovate · %s' % _ct_stamp(
+            payload.get('sent_at', payload.get('bar_ts'))),
+    ]
+    if not ok:
+        lines.append('Failure: %s' % (payload.get('detail')
+                                      or 'unknown'))
+        lines.append('_Live exit FAILED — the position may still '
+                     'be open at the broker. Check Tradovate._')
+    else:
+        lines.append('_Live exit sent. Fills confirm at '
+                     'Tradovate._')
+    return {'content': '\n'.join(lines)[:1900],
+            'username': 'Futures Sweep Live',
+            'allowed_mentions': {'parse': []}}
+
+
 FORMATTERS = {'entry': format_entry_message, 'target': format_close_message,
               'stop': format_close_message, 'cutoff': format_close_message,
-              'kill_switch': format_kill_switch_message}
+              'kill_switch': format_kill_switch_message,
+              'live_entry': format_live_entry_message,
+              'live_exit': format_live_exit_message}
 
 
 def _queue_alert_row(c, db, payload):
@@ -1444,6 +1530,50 @@ def dispatch_live_sends(cfg, db, limit=50):
     return done
 
 
+def _queue_live_card(db, cfg, card_type, p, row, ok, detail, now):
+    """Queue the Discord live-order card for one dispatched send
+    (2026-12-23): the shadow cards all say 'no order was placed'
+    and the real sends had no card at all, so a reader could not
+    tell an order from a measurement. This card is the loud marker
+    for an actual TradersPost dispatch — queued for sends that
+    were ATTEMPTED (sent or failed); skips never reach dispatch
+    and get no card. bar_ts is the dispatch time, so the outbox
+    identity dedupes per dispatch and can never collide with the
+    episode's shadow rows. Strictly a notification: fully
+    exception-isolated, so a queue failure can never change the
+    send outcome, the episode stamps, or the send-row finish."""
+    try:
+        sig = p.get('signal') or {}
+        result = p.get('result') or {}
+        trade = row.get('trade') or {}
+        side = p.get('dir')
+        if side not in (1, -1):
+            side = 1 if p.get('side') == 'long' else -1
+        payload = {'type': card_type,
+                   'episode_id': p.get('id')
+                   or row.get('episode_id', ''),
+                   'bar_ts': int(now), 'sent_at': now,
+                   'ok': bool(ok), 'detail': str(detail)[:300],
+                   'symbol': row.get('root') or p.get('symbol'),
+                   'side': side, 'config': p.get('config')}
+        if card_type == 'live_entry':
+            payload['entry_fill'] = sig.get('entry_fill',
+                                            trade.get('entry'))
+            payload['stop'] = sig.get('stop', trade.get('stop'))
+            payload['target'] = sig.get('target',
+                                        trade.get('target'))
+        else:
+            net = result.get('net')
+            payload['reason'] = row.get('reason') \
+                or result.get('reason')
+            payload['exit_fill'] = result.get('exit_fill')
+            payload['net_live'] = (net * LIVE_SEND_QTY
+                                   if net is not None else None)
+        queue_alert(db, cfg, payload)
+    except Exception:
+        pass
+
+
 def _dispatch_one_send(cfg, db, row):
     """Dispatch one queued send row (see dispatch_live_sends). A
     failure on one row never strands the others: the caller catches,
@@ -1479,6 +1609,7 @@ def _dispatch_one_send(cfg, db, row):
                     st['sent_count'] = (st.get('sent_count') or 0) + 1
                     db.put(c, LIVE_STATE_KEY, st)
         _finish_send_row(db, row, ok, msg)
+        _queue_live_card(db, cfg, 'live_entry', p, row, ok, msg, now)
         return
     entry_status = (p.get('live_send') or {}).get('status')
     if entry_status != 'sent':
@@ -1514,3 +1645,4 @@ def _dispatch_one_send(cfg, db, row):
                          'signal_id': row['signal_id'],
                          'reason': row.get('reason')})
     _finish_send_row(db, row, ok, msg)
+    _queue_live_card(db, cfg, 'live_exit', p, row, ok, msg, now)
