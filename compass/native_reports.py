@@ -218,13 +218,22 @@ def smoothers(db,c,now,limit=100,week='',ticker=''):
     from . import smoothers_messages as messages
     expected={}
     from . import smoothers_board_order as board_order
+    # Detailed entry alerts: the set each week was actually queued
+    # under — top 10 by board order through the 2026-12-21 board
+    # (board_order.is_detailed carries the pre-annotation fallback
+    # chain), and from the 2026-12-28 board the capped walk over the
+    # board in board order (board_order.detailed_ids). A capped-
+    # selection failure queued NO entry cards that week, so a
+    # failure here reconstructs the same empty set; any cards that
+    # somehow were queued surface as unexpected intents below.
+    if week>=board_order.CAPPED_DETAILED_FROM:
+        ordered=sorted(rows,key=lambda p:(p.get('board_rank') is None,p.get('board_rank') or 0,str(p.get('ticker') or '')))
+        try:detailed_ids=board_order.detailed_ids(ordered,week)
+        except Exception:detailed_ids=set()
+    else:
+        detailed_ids=None
     for p in rows:
-        # Detailed entry alerts: shadow-board top 10 by board order
-        # (touch-exit record since 2026-11-28; executable cost before);
-        # weeks generated before board annotation fall back to the set
-        # they were actually queued under (board_order.is_detailed
-        # carries the whole fallback chain).
-        detailed=board_order.is_detailed(p)
+        detailed=(p['id'] in detailed_ids) if detailed_ids is not None else board_order.is_detailed(p)
         if detailed:expected[p['id']+':entry']=messages.entry(p)
         if p['status']=='WIN':expected[p['id']+':target']=messages.target(p)
         elif p['status'] in ('LOSS','UNRESOLVED'):expected[p['id']+':close']=messages.close(p)

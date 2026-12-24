@@ -377,15 +377,31 @@ def schedule(db,data,now):
         # generation never fails over this.
         record=board_order.resolve_record(db,c,VERSION)
         ranked=board_order.presentation_order(ranked,record)
+        # Detailed entry-card set: top 10 by board order through the
+        # 2026-12-21 board; from the 2026-12-28 board, the adopted
+        # capped walk (board_order.detailed_ids — sector cap ≤2,
+        # contracts over $1,000 skipped; Josh, 2026-12-23). If the
+        # capped selection fails, NO entry cards are queued for this
+        # board — detailed or compact — and the failure is logged
+        # loudly (log line here, a job-state error below, and a
+        # health row after this block); there is no silent fallback
+        # to the uncapped top 10.
+        entry_cards_failed=False
+        try:
+            detailed=board_order.detailed_ids(ranked,monday.isoformat())
+        except Exception:
+            logging.getLogger('uvicorn.error').exception(
+                'native_smoothers: detailed entry-card selection failed for week %s; no entry cards queued for this board',monday.isoformat())
+            detailed=None;entry_cards_failed=True
+            state['errors'].append({'ticker':'*','reason':'detailed_selection_failed'})
         for p in ranked:
             save(db,c,p)
-            # Top 10 by board order get individual detailed alerts; rest compact.
-            if board_order.is_detailed(p):
+            if detailed is not None and p['id'] in detailed:
                 queue_signal(db,c,p,'entry',messages.entry(p),now,p['model_entry_time'])
         # Compact format for the rest of the board (packed by length
         # to stay under Discord's 2000-char content limit — see
         # compact_messages)
-        compact=[p for p in ranked if not board_order.is_detailed(p)]
+        compact=[p for p in ranked if p['id'] not in detailed] if detailed is not None else []
         for i,msg in enumerate(compact_messages(compact,monday.isoformat())):
             queue(db,c,'smoothers',f"{monday.isoformat()}:compact:{i}",{'content':msg},now,event_time=first['open']+3600,cohort_time=first['open']+3600)
         previews=messages.roster(ranked,monday.isoformat(),now,len(state['errors']))
@@ -395,6 +411,11 @@ def schedule(db,data,now):
         state['summary_messages']=len(previews)
         state.update(state='partial' if state['errors'] else 'complete',finished=now,signals=len(ranked))
         db.put(c,key,state)
+    if entry_cards_failed:
+        try:
+            db.health(VERSION+'_entry_cards','error',f'Week {monday.isoformat()} detailed entry-card selection failed; no entry cards were queued for this board')
+        except Exception:
+            logging.getLogger('uvicorn.error').exception('native_smoothers entry-cards health write failed')
     # A board whose every payload carries an empty historical record is never
     # legitimate for this universe (frozen source history; every board since
     # 2026-10-05 populated) — flag it on the standard health surface instead
