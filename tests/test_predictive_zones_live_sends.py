@@ -552,3 +552,164 @@ def test_refresh_live_block_folds_dispatch_outcome(db):
     with db.tx() as c:
         pz._refresh_live_block(db, c, _cfg(armed=False), plain)
     assert 'live_send' not in plain
+
+
+# ---------------------------------------------------------------------------
+# 6. The live-order Discord cards (2026-12-23): a dispatched C2
+#    send — and ONLY a dispatched send — queues one loud card on
+#    the book's push outbox, so a reader can tell an actual order
+#    from a TRACKING measurement. Skips get no card; a card-queue
+#    failure changes nothing about the send.
+
+def _push_payloads(db):
+    with db.tx() as c:
+        return c.execute(select(
+            predictive_zones_push_outbox.c.payload)).scalars().all()
+
+
+def _live_cards(db, card_type):
+    return [a for a in _push_payloads(db) if a.get('type') == card_type]
+
+
+def test_live_entry_card_queued_on_successful_send(db, posts):
+    cfg = _cfg(armed=True)
+    rec = _rec()
+    _put_rec(db, rec)
+    with db.tx() as c:
+        pz._maybe_queue_entry_send(db, c, cfg, rec, 1_700_000_000)
+    assert pz.dispatch_live_sends(cfg, db) == 1
+    assert len(posts) == 1
+    # Exactly one card in the whole push outbox: the live entry.
+    assert len(_push_payloads(db)) == 1
+    cards = _live_cards(db, 'live_entry')
+    assert len(cards) == 1
+    card = cards[0]
+    assert card['record_id'] == rec['id']
+    assert card['arm'] == 'C2'
+    assert card['ok'] is True
+    msg = pz.ALERT_FORMATTERS['live_entry'](card)
+    assert msg['username'] == 'Predictive Zones Live'
+    assert 'REAL ORDER SENT' in msg['content']
+    assert 'LONG MES' in msg['content']
+    assert 'arm C2' in msg['content']
+    assert '2 micros' in msg['content']
+    assert '100.00' in msg['content']      # modeled entry
+    assert '99.00' in msg['content']       # initial stop
+
+
+def test_live_entry_card_on_failed_send(db, posts, monkeypatch):
+    cfg = _cfg(armed=True)
+    monkeypatch.setattr(traderspost, 'send_signal',
+                        lambda *a, **k: (False, 'boom failure'))
+    rec = _rec(rid='shadow:predictive-zones-2026-12-15-MNQ.c.0-1000',
+               alias='MNQ.c.0', root='MNQ', direction='short',
+               stop=101.0)
+    _put_rec(db, rec)
+    with db.tx() as c:
+        pz._maybe_queue_entry_send(db, c, cfg, rec, 1_700_000_000)
+    assert pz.dispatch_live_sends(cfg, db) == 1
+    stored = _records(db)[rec['id']]
+    assert stored['live_send']['status'] == 'failed'
+    cards = _live_cards(db, 'live_entry')
+    assert len(cards) == 1
+    assert cards[0]['ok'] is False
+    content = pz.ALERT_FORMATTERS['live_entry'](cards[0])['content']
+    assert 'REAL ORDER FAILED' in content
+    assert 'Failure: boom failure' in content
+    assert 'SHORT MNQ' in content
+    # A failed send must never read as a placed order.
+    assert 'nothing was placed' in content
+
+
+def test_live_exit_card_queued_on_successful_close(db, posts):
+    cfg = _cfg(armed=True)
+    rec = _sent_rec(c2_pnl=-10.0, reason='trail_stop')
+    _put_rec(db, rec)
+    with db.tx() as c:
+        pz._note_c2_close(db, c, cfg, rec, 1_700_000_100)
+    assert pz.dispatch_live_sends(cfg, db) == 1
+    assert len(posts) == 1
+    assert posts[0][1]['action'] == 'exit'
+    # Exactly one card: the live exit (no kill-switch trip here).
+    assert len(_push_payloads(db)) == 1
+    cards = _live_cards(db, 'live_exit')
+    assert len(cards) == 1
+    card = cards[0]
+    assert card['record_id'] == rec['id']
+    assert card['ok'] is True
+    assert card['reason'] == 'trail_stop'  # the row's raw reason
+    msg = pz.ALERT_FORMATTERS['live_exit'](card)
+    assert msg['username'] == 'Predictive Zones Live'
+    assert 'REAL ORDER SENT' in msg['content']
+    assert 'MES · arm C2 · reason: ATR trail stop' in msg['content']
+    assert '101.00' in msg['content']      # modeled exit
+    # Modeled P&L at send size: the book already models 2 micros.
+    assert '-$10.00' in msg['content']
+
+
+def test_live_exit_card_on_failed_close(db, posts, monkeypatch):
+    cfg = _cfg(armed=True)
+    monkeypatch.setattr(traderspost, 'send_close_signal',
+                        lambda *a, **k: (False, 'close boom'))
+    rec = _sent_rec(c2_pnl=-10.0, reason='trail_stop')
+    _put_rec(db, rec)
+    with db.tx() as c:
+        pz._note_c2_close(db, c, cfg, rec, 1_700_000_100)
+    assert pz.dispatch_live_sends(cfg, db) == 1
+    stored = _records(db)[rec['id']]
+    assert stored['live_send']['exit_status'] == 'failed'
+    cards = _live_cards(db, 'live_exit')
+    assert len(cards) == 1
+    assert cards[0]['ok'] is False
+    content = pz.ALERT_FORMATTERS['live_exit'](cards[0])['content']
+    assert 'REAL ORDER FAILED' in content
+    assert 'Failure: close boom' in content
+    # A failed exit warns the position may still be open.
+    assert 'may still be open at the broker' in content
+
+
+def test_no_live_card_when_exit_skipped(db, posts):
+    cfg = _cfg(armed=True)
+    rec = _sent_rec(
+        rid='shadow:predictive-zones-2026-12-15-MES.c.0-5000')
+    rec['live_send'] = {'status': 'failed',
+                        'signal_id': 'entry:' + rec['id']}
+    _put_rec(db, rec)
+    with db.tx() as c:
+        db.put(c, pz.SEND_OUTBOX_PREFIX + 'close:' + rec['id'],
+               {'signal_id': 'close:' + rec['id'], 'kind': 'close',
+                'status': 'queued', 'queued_at': 1,
+                'record_id': rec['id'], 'root': 'MES',
+                'reason': 'stop'})
+    assert pz.dispatch_live_sends(cfg, db) == 1
+    assert posts == []
+    # The skip is recorded in the event stream but sends nothing —
+    # and queues NO live-order card of either kind.
+    assert len(_events_of(db, 'live_send_exit_skipped')) == 1
+    assert _push_payloads(db) == []
+
+
+def test_live_card_queue_failure_leaves_dispatch_unchanged(
+        db, posts, monkeypatch):
+    cfg = _cfg(armed=True)
+
+    def boom(c, db_, payload):
+        raise RuntimeError('outbox unavailable')
+
+    monkeypatch.setattr(pz, '_queue_alert_row', boom)
+    rec = _rec()
+    _put_rec(db, rec)
+    with db.tx() as c:
+        pz._maybe_queue_entry_send(db, c, cfg, rec, 1_700_000_000)
+    assert pz.dispatch_live_sends(cfg, db) == 1
+    # The send itself went out and was recorded exactly as before.
+    assert len(posts) == 1
+    stored = _records(db)[rec['id']]
+    assert stored['live_send']['status'] == 'sent'
+    rows = _outbox(db)
+    assert len(rows) == 1
+    row = list(rows.values())[0]
+    assert row['status'] == 'done' and row['ok'] is True
+    assert len(_events_of(db, 'live_send_entry')) == 1
+    # And no card landed (the queue was down) — silently.
+    assert _push_payloads(db) == []

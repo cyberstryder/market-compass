@@ -1820,6 +1820,7 @@ def _dispatch_one_send(cfg, db, row):
                     st['sent_count'] = (st.get('sent_count') or 0) + 1
                     db.put(c, LIVE_STATE_KEY, st)
         _finish_send_row(db, row, ok, msg)
+        _queue_live_card(db, 'live_entry', rec, row, ok, msg, now)
         return
     entry_status = (rec.get('live_send') or {}).get('status')
     if entry_status != 'sent':
@@ -1855,6 +1856,51 @@ def _dispatch_one_send(cfg, db, row):
                          'signal_id': row['signal_id'],
                          'reason': row.get('reason')})
     _finish_send_row(db, row, ok, msg)
+    _queue_live_card(db, 'live_exit', rec, row, ok, msg, now)
+
+
+def _queue_live_card(db, card_type, rec, row, ok, detail, now):
+    """Queue the Discord live-order card for one dispatched C2
+    send (2026-12-23): the book's TRACKING cards are measurements
+    and the real sends had no card at all, so a reader could not
+    tell an order from a shadow — this card is the loud marker for
+    an actual TradersPost dispatch, queued on the book's own push
+    outbox (the kill-switch alert's path) for sends that were
+    ATTEMPTED (sent or failed); skips never reach dispatch and get
+    no card. bar_ts is the dispatch time, so the outbox identity
+    dedupes per dispatch and can never collide with the record's
+    kill-switch row. Strictly a notification: fully
+    exception-isolated, so a queue failure can never change the
+    send outcome, the record stamps, or the send-row finish."""
+    try:
+        arm = (rec.get('arms') or {}).get(LIVE_SEND_ARM) or {}
+        payload = {'type': card_type,
+                   'record_id': rec.get('id')
+                   or row.get('record_id', ''),
+                   'bar_ts': int(now), 'sent_at': now,
+                   'ok': bool(ok), 'detail': str(detail)[:300],
+                   'symbol': row.get('root') or rec.get('root'),
+                   'arm': LIVE_SEND_ARM,
+                   'side': rec.get('direction')}
+        if card_type == 'live_entry':
+            trade = row.get('trade') or {}
+            payload['entry'] = trade.get('signal_price',
+                                         rec.get('entry'))
+            payload['stop'] = trade.get('stop',
+                                        rec.get('stop_initial'))
+        else:
+            payload['reason'] = row.get('reason') \
+                or arm.get('exit_reason')
+            payload['exit'] = arm.get('exit')
+            pnl = arm.get('pnl')
+            qty_model = rec.get('qty') or QTY
+            payload['net_live'] = (
+                round(pnl * LIVE_SEND_QTY / qty_model, 2)
+                if pnl is not None else None)
+        with db.tx() as c:
+            _queue_alert_row(c, db, payload)
+    except Exception:
+        pass
 
 
 # ------------------------------------------------- kill-switch alert --
@@ -1862,6 +1908,9 @@ def _dispatch_one_send(cfg, db, row):
 # Discord route (the futures_sweep_push pattern): queued inside the
 # scan transaction, drained by run_push below. The book's display
 # TRACKING cards keep their separate ICT-channel path, untouched.
+# The C2 live-order cards (queued by _queue_live_card above) ride
+# this same outbox and drainer — ALERT_FORMATTERS carries all
+# three payload types.
 
 def _money(x):
     if x is None:
@@ -1895,7 +1944,104 @@ def format_kill_switch_message(payload):
             'allowed_mentions': {'parse': []}}
 
 
-ALERT_FORMATTERS = {'kill_switch': format_kill_switch_message}
+def _fmt_num(v, digits=2):
+    try:
+        return '%.*f' % (digits, float(v))
+    except (TypeError, ValueError):
+        return '—'
+
+
+def _ct_stamp(ts):
+    """'Wed 08:57 CT' for a unix timestamp — the live-order cards
+    carry their dispatch time so a reader can match the card to
+    the send (and to the broker's own order timestamps)."""
+    try:
+        return datetime.fromtimestamp(float(ts), CT).strftime(
+            '%a %H:%M CT')
+    except (TypeError, ValueError, OverflowError, OSError):
+        return '?'
+
+
+EXIT_REASON_LABEL = {'trail_stop': 'ATR trail stop',
+                     'stop': 'initial stop',
+                     'session_flatten': 'session flatten'}
+
+
+def format_live_entry_message(payload):
+    """A REAL Predictive Zones C2 entry send (2026-12-23): the
+    loud counterpart to the book's TRACKING cards. Every shadow
+    card is a measurement and the actual TradersPost sends had no
+    card at all, so from Discord alone a reader could not tell
+    which alerts were orders — this card is posted only when a
+    live C2 entry send is dispatched (sent or failed), in plain
+    words."""
+    ok = bool(payload.get('ok'))
+    lines = [
+        '🔴 **REAL ORDER SENT — PREDICTIVE ZONES C2 ENTRY**' if ok
+        else '⚠️ **REAL ORDER FAILED — PREDICTIVE ZONES C2 ENTRY**',
+        '%s %s · arm C2 · %d micros' % (
+            str(payload.get('side', '?')).upper(),
+            payload.get('symbol', '?'), LIVE_SEND_QTY),
+        'Entry (modeled) `$%s` · initial stop `$%s` · no '
+        'take-profit — the ATR trail is the exit' % (
+            _fmt_num(payload.get('entry')),
+            _fmt_num(payload.get('stop'))),
+        'Sent via TradersPost → Tradeify/Tradovate · %s' % _ct_stamp(
+            payload.get('sent_at', payload.get('bar_ts'))),
+    ]
+    if not ok:
+        lines.append('Failure: %s' % (payload.get('detail')
+                                      or 'unknown'))
+        lines.append('_Live order — the send FAILED, so nothing '
+                     'was placed. Compass has no fill-confirmation '
+                     'loop; fills show at Tradovate._')
+    else:
+        lines.append('_Live order — this one was placed with the '
+                     'broker. Compass has no fill-confirmation '
+                     'loop; fills show at Tradovate._')
+    return {'content': '\n'.join(lines)[:1900],
+            'username': 'Predictive Zones Live',
+            'allowed_mentions': {'parse': []}}
+
+
+def format_live_exit_message(payload):
+    """A REAL Predictive Zones C2 exit send (2026-12-23): the exit
+    counterpart to format_live_entry_message — posted only when a
+    live exit send is dispatched (sent or failed) for a position
+    whose entry actually sent. Prices and P&L are the book's
+    modeled figures at the send size, not broker fills."""
+    ok = bool(payload.get('ok'))
+    raw = payload.get('reason')
+    reason = EXIT_REASON_LABEL.get(
+        raw, str(raw or '?').replace('_', ' '))
+    lines = [
+        '🔴 **REAL ORDER SENT — PREDICTIVE ZONES C2 EXIT**' if ok
+        else '⚠️ **REAL ORDER FAILED — PREDICTIVE ZONES C2 EXIT**',
+        '%s · arm C2 · reason: %s' % (payload.get('symbol', '?'),
+                                      reason),
+        'Modeled exit `$%s` · modeled P&L **%s** at send size '
+        '(%d micros)' % (
+            _fmt_num(payload.get('exit')),
+            _money(payload.get('net_live')), LIVE_SEND_QTY),
+        'Sent via TradersPost → Tradeify/Tradovate · %s' % _ct_stamp(
+            payload.get('sent_at', payload.get('bar_ts'))),
+    ]
+    if not ok:
+        lines.append('Failure: %s' % (payload.get('detail')
+                                      or 'unknown'))
+        lines.append('_Live exit FAILED — the position may still '
+                     'be open at the broker. Check Tradovate._')
+    else:
+        lines.append('_Live exit sent. Fills confirm at '
+                     'Tradovate._')
+    return {'content': '\n'.join(lines)[:1900],
+            'username': 'Predictive Zones Live',
+            'allowed_mentions': {'parse': []}}
+
+
+ALERT_FORMATTERS = {'kill_switch': format_kill_switch_message,
+                    'live_entry': format_live_entry_message,
+                    'live_exit': format_live_exit_message}
 
 
 def _queue_alert_row(c, db, payload):
