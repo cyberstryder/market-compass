@@ -470,6 +470,55 @@ def _stamp_last_day(db, c, rec):
     db.put(c, LAST_DAY_KEY, entry)
 
 
+# ------------------------------------------------------------- export --
+
+def export_days(db, c, since=None, until=None, after_date=None,
+                limit=100):
+    """Date-cursor-paged RAW day-record reads for the admin
+    daily-spread-export endpoint (2026-12-25, Josh: 'Build the
+    path'). Until this endpoint, NO HTTP surface at any auth level
+    served this book's rows: the records are state rows under
+    DAY_PREFIX (not events), /api/state's snapshots exclude the
+    prefix, and the engine-written STATUS_KEY carries only the
+    current day's ledger summary — so the book's figures could never
+    be recounted from its own records (blind spot documented
+    2026-12-17, the same gap predictive-zones-export closed for
+    that book). Rows are returned exactly as stored (every field,
+    unaggregated); the frozen verdict rule (>= 40 traded days AND
+    >= 8 weeks: net > 0, PF >= 1.20, halves positive) is the
+    CALLER's to apply — the ledger's history carries every closed
+    trade's pnl. One record exists per CT date, keyed by that date,
+    so the cursor is the date itself: page by feeding back
+    next_after_date until it comes back null. since/until window on
+    the record date. Read-only: the recording path is untouched."""
+    try:
+        records = db.prefix(c, DAY_PREFIX)
+    except Exception:
+        records = {}
+    rows = []
+    for key, rec in records.items():
+        if not isinstance(rec, dict):
+            continue
+        date = rec.get("date") or key[len(DAY_PREFIX):]
+        if since is not None and date < since:
+            continue
+        if until is not None and date > until:
+            continue
+        rows.append((date, rec))
+    rows.sort(key=lambda t: t[0])
+    if after_date is not None:
+        rows = [t for t in rows if t[0] > after_date]
+    return [rec for _, rec in rows[:limit]]
+
+
+def ledger_snapshot(db, c):
+    """The stored ledger exactly as kept, plus its PF (the ledger
+    stores gross profit/loss; PF is derived, as in the STATUS_KEY
+    summary). Read-only."""
+    led = _ledger(db, c)
+    return {"ledger": led, "pf": _pf(led)}
+
+
 # -------------------------------------------------------------- posts --
 
 def _queue_post(db, c, kind, date, payload, now):

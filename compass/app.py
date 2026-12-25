@@ -80,6 +80,7 @@ CRON_TOKEN_PATHS = {
     "/api/admin/scanner-tm-ab-export",
     "/api/admin/survivor-fill-verdict",
     "/api/admin/daily-backfill",
+    "/api/admin/daily-spread-export",
     "/api/admin/ema-a3-state",
     "/api/admin/smoothers-rescore",
     "/api/admin/smoothers-history-backfill",
@@ -1433,6 +1434,54 @@ a{color:#888}</style></head><body>
         except Exception:
             logging.getLogger('uvicorn.error').exception('scanner-tm-ab-export failed')
             return {'ok': False, 'error': 'Scanner TM A/B export failed. Check server logs.'}
+
+    @app.get('/api/admin/daily-spread-export')
+    def get_daily_spread_export(since: str = None, until: str = None,
+                                after_date: str = None, limit: int = 100):
+        """Paged RAW day-record reads of the Daily Spread paper book
+        (cron-token gated). Added 2026-12-25 (Josh: 'Build the
+        path'): the book's records are state rows under
+        daily_spread:day: — not events, excluded from /api/state
+        snapshots — and the engine's status row serves only the
+        current day's ledger summary, so the book's figures could
+        never be recounted from its own rows (blind spot documented
+        2026-12-17; the same gap predictive-zones-export closed for
+        that book). Rows come back exactly as stored, one per CT
+        date in date order, alongside the stored ledger and its PF;
+        since/until window on the record date. The cursor is the
+        date itself: page by feeding the returned next_after_date
+        back until it comes back null. Page size capped at 200,
+        like the sibling exports. Read-only."""
+        import logging
+        from datetime import datetime as _dt
+        for name, value in (('since', since), ('until', until),
+                            ('after_date', after_date)):
+            if value is not None:
+                try:
+                    _dt.strptime(value, '%Y-%m-%d')
+                except (TypeError, ValueError):
+                    return JSONResponse(
+                        {'ok': False,
+                         'error': f'{name} must be YYYY-MM-DD'},
+                        status_code=400)
+        if not 1 <= limit <= 200:
+            return JSONResponse({'ok': False, 'error': 'limit must be 1-200'}, status_code=400)
+        try:
+            from . import daily_spread
+            with db.tx() as c:
+                rows = daily_spread.export_days(
+                    db, c, since=since, until=until,
+                    after_date=after_date, limit=limit)
+                snap = daily_spread.ledger_snapshot(db, c)
+            last = rows[-1] if len(rows) == limit else None
+            return {'ok': True, 'count': len(rows),
+                    'next_after_date': (last.get('date')
+                                        if last else None),
+                    'rows': rows, 'ledger': snap['ledger'],
+                    'pf': snap['pf']}
+        except Exception:
+            logging.getLogger('uvicorn.error').exception('daily-spread-export failed')
+            return {'ok': False, 'error': 'Daily Spread export failed. Check server logs.'}
 
     @app.post('/api/admin/survivor-fill-verdict')
     @app.get('/api/admin/survivor-fill-verdict')
