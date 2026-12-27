@@ -5,7 +5,7 @@ Basis: all Compass 0DTE docs, repo `c3a406e`, desk `a431033`. Data: `data-founda
 ## Verdict
 **Update, same day (Task 016):** the QQQ noise-area lead FAILED on 2016-2024 and is closed. The condor price test has no read yet (18 usable days). No directional 0DTE lead remains. Next tests, both frozen and awaiting data quotes: multiple-entry condors with a stop on each side, on SPX (`claude/task-017-spx-multi-entry-condor-2026-12-26.md`) and on ten stocks (`claude/task-018-stock-multi-entry-condor-2026-12-26.md`).
 
-No proven 0DTE strategy. Nearly every book buys premium (single options or debit spreads) on a chart, level or gamma signal. Selling premium has never been tested here, and no book has compared the price of the option with the move that followed. One directional lead (QQQ noise-area, morning entries) is worth a holdout test.
+No proven 0DTE strategy. Nearly every book buys premium (single options or debit spreads) on a chart, level or gamma signal. Selling premium has never been tested here, and no book has compared the price of the option with the move that followed. The one directional lead (QQQ noise-area, morning entries) has since failed its holdout test and is closed.
 
 ## Already tried
 | Idea | Result |
@@ -54,7 +54,7 @@ The morning split was found after looking, on one of three symbols. Without its 
 ## Not tried, in order
 Items 1 and 2 are now frozen as Task 016: `claude/task-016-0dte-price-tests-2026-12-26.md`. Its pass rules replace the wording below. Its break-even credits are for the 09:37 ET entry and differ from the 10:00 table above.
 1. **Price vs move, then selling defined risk.** `chain_open` has bid/ask/IV at 09:35 ET daily since 2026-11-30; the same-day close settles it. Per session: SPY/QQQ straddle and condor sold at the bid, bought at the ask, held to close, against the table above. About 35 sessions (18 usable so far) can show whether credits clear zero-edge at all; they cannot prove an edge. Published costs-corrected results are negative, so the prior is against it. A year of Databento OPRA quotes at one timestamp per day is the real test.
-2. **QQQ noise-area, first entry by 11:00 ET, 2016-2024 holdout.** One frozen rule on earlier QQQ 1-min bars. Pass: payB lower bound > 1.00, positive in both halves, positive without the best 5 days. Fail closes it.
+2. **CLOSED, failed 2026-12-26: QQQ noise-area, first entry by 11:00 ET, 2016-2024 holdout.** Do not reopen. Original wording: one frozen rule on earlier QQQ 1-min bars. Pass: payB lower bound > 1.00, positive in both halves, positive without the best 5 days. Fail closes it.
 3. **1DTE sold at the close, bought back at the open.** Muravyev & Ni (2020): S&P option returns about -1% overnight and +0.3% intraday, so a book entering after the open skips the part of the day where sellers were paid. Needs overnight carry, so personal account only. `chain_eod` + `chain_open` already hold both prices.
 4. **Event-day implied vs realised (FOMC, CPI, jobs).** FOMC afternoons move 1.6x normal; whether the option already charges for it is unmeasured. No CPI/jobs flag was tested.
 5. **Measured dealer gamma.** The big-move/VIX stand-in failed. Keep stamping GEX daily; no new entry rule from it yet.
