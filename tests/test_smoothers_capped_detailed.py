@@ -3,7 +3,7 @@
 From the board of 2026-12-28, the Monday detailed SCORED ENTRY
 cards follow the adopted top-10 rule — the capped walk the board
 PDF prints and the top-10 rule shadow scores (sector cap ≤2, skip
-contracts over $1,000) — instead of the plain top 10 by board
+contracts over $2,000) — instead of the plain top 10 by board
 order. Boards before 2026-12-28 keep the old rule exactly.
 
 These tests pin:
@@ -13,10 +13,13 @@ These tests pin:
    post-gate week give exactly the capped selection the verified
    local implementation (weeklies-pdf capped_top10.py over the
    rule shadow's walk) produces for that board:
-   CAT, QQQ, INTC, MSTR, META, TSM, UNH, SNOW, AXP, NOW.
+   AMD, CAT, QQQ, INTC, MSTR, META, UNH, SNOW, AXP, NOW.
+   (The price skip was $1,000 until Josh raised it to $2,000 on
+   2026-12-28, before the first gated board; the pre-raise list
+   was CAT, QQQ, INTC, MSTR, META, TSM, UNH, SNOW, AXP, NOW.)
 2. The same board under its real week (2026-12-21, pre-gate)
    keeps the old top 10 by board order.
-3. Walk mechanics: the $10.00 ask boundary, unpriced picks never
+3. Walk mechanics: the $20.00 ask boundary, unpriced picks never
    selected, price-skips not consuming sector slots, the sector
    cap (including the 'Unmapped' bucket), and the 10-pick stop.
 4. A capped-walk failure RAISES out of detailed_ids — there is
@@ -62,7 +65,7 @@ DEC21 = [
     (61, 'NET', 'PUT', 10.2), (62, 'ASML', 'CALL', 27.1),
 ]
 
-CAPPED_DEC21 = ['CAT', 'QQQ', 'INTC', 'MSTR', 'META', 'TSM',
+CAPPED_DEC21 = ['AMD', 'CAT', 'QQQ', 'INTC', 'MSTR', 'META',
                 'UNH', 'SNOW', 'AXP', 'NOW']
 OLD_DEC21 = ['AMD', 'CAT', 'QQQ', 'INTC', 'MSTR', 'META', 'TSM',
              'NVDA', 'UNH', 'SMH']
@@ -101,8 +104,8 @@ def test_gate_boundary_weeks():
 
 
 def test_price_boundary():
-    picks = [pick('CAT', 10.00, rank=1), pick('GE', 10.01, rank=2),
-             pick('DE', 9.99, rank=3)]
+    picks = [pick('CAT', 20.00, rank=1), pick('GE', 20.01, rank=2),
+             pick('DE', 19.99, rank=3)]
     assert [p['ticker'] for p in board_order.capped_walk(picks)] == \
         ['CAT', 'DE']
 
@@ -120,8 +123,8 @@ def test_unpriced_never_selected():
 
 
 def test_price_skip_does_not_consume_sector_slot():
-    # AMD is price-skipped ($1,320); both later cheap semis fit.
-    picks = [pick('AMD', 13.2, rank=1), pick('INTC', 1.66, rank=2),
+    # ASML is price-skipped ($2,710); both later cheap semis fit.
+    picks = [pick('ASML', 27.1, rank=1), pick('INTC', 1.66, rank=2),
              pick('TSM', 6.1, rank=3), pick('NVDA', 3.1, rank=4),
              pick('CAT', 9.2, rank=5)]
     assert [p['ticker'] for p in board_order.capped_walk(picks)] == \

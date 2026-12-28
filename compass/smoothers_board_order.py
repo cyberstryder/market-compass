@@ -163,7 +163,8 @@ def is_detailed(p):
 # the same capped walk the board PDF prints (weeklies-pdf
 # capped_top10.py) and the top-10 rule shadow scores
 # (score_top10_rule.walk, arm capped_sector2): walk the board in
-# board order; skip a pick whose contract costs more than $1,000
+# board order; skip a pick whose contract costs more than $2,000
+# (raised from $1,000 by Josh, 2026-12-28 — AMD back in)
 # (recorded entry ask above $10.00); skip a pick when its sector
 # already has SECTOR_CAP accepted picks; the first 10 accepted
 # picks get detailed cards, the rest go compact. Boards before
@@ -230,7 +231,7 @@ SECTORS = {
 UNMAPPED = 'Unmapped'
 CAPPED_DETAILED_FROM = '2026-12-28'
 SECTOR_CAP = 2
-MAX_CONTRACT_PRICE = 1000.0
+MAX_CONTRACT_PRICE = 2000.0
 
 
 def sector_of(ticker):
