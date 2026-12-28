@@ -1310,6 +1310,39 @@ def _live_state(db, c):
     return st
 
 
+def _maybe_apply_ks_reset(db, c, cfg, st, now):
+    """Josh-directed kill-switch reset (2026-12-28): when the
+    FUTURES_SWEEP_KS_RESET_AT marker (epoch seconds, cfg) is newer
+    than the marker recorded in the guard state, zero the baseline
+    (cum_pnl / hwm), clear the latched stop, and persist — a fresh
+    $1,500 budget from this point. One-shot per marker: the applied
+    marker is stored, so the same setting never re-zeroes a book
+    that has traded since. Lifetime sent/closed counters are kept.
+    """
+    try:
+        marker = float(getattr(cfg, 'futures_sweep_ks_reset_at', 0)
+                       or 0)
+    except (TypeError, ValueError):
+        marker = 0.0
+    if marker <= 0 or marker <= (st.get('ks_reset_applied') or 0):
+        return st
+    st.update({'cum_pnl': 0.0, 'hwm': 0.0, 'stopped': False,
+               'stopped_at': None, 'stop_reason': None,
+               'ks_reset_applied': marker, 'ks_reset_at': now})
+    db.put(c, LIVE_STATE_KEY, st)
+    prev = db.get(c, 'health:futures_sweep_live') or {}
+    db.put(c, 'health:futures_sweep_live',
+           {**prev, 'name': 'futures_sweep_live', 'status': 'ok',
+            'detail': 'kill switch reset (Josh, 2026-12-28): '
+                      'baseline zeroed, sends re-armed with a fresh '
+                      '$1500 budget',
+            'checked_at': now})
+    logging.getLogger(__name__).info(
+        'futures_sweep: kill switch reset applied (marker %s); '
+        'baseline zeroed, sends re-armed', marker)
+    return st
+
+
 def _send_event(db, c, p, kind, now, extra=None):
     """A live-send record in the book's event stream: the standard
     lifecycle envelope plus the live_send marker the audit reads."""
@@ -1362,7 +1395,7 @@ def _maybe_queue_entry_send(db, c, cfg, p, now):
             or p.get('symbol') not in LIVE_SEND_ROOTS:
         return
     from . import traderspost
-    st = _live_state(db, c)
+    st = _maybe_apply_ks_reset(db, c, cfg, _live_state(db, c), now)
     if st.get('stopped'):
         _stamp_live_send(db, c, p, now, status='skipped',
                          reason='kill_switch_tripped', at=now)
@@ -1432,7 +1465,7 @@ def _note_live_close(db, c, cfg, p, ev, bar, now):
     # $1,500 threshold is Josh's approved setting (see the section
     # header).
     net = ((p.get('result') or {}).get('net') or 0.0) * LIVE_SEND_QTY
-    st = _live_state(db, c)
+    st = _maybe_apply_ks_reset(db, c, cfg, _live_state(db, c), now)
     tripped = _guard_apply(st, net)
     if tripped:
         st['stopped'] = True

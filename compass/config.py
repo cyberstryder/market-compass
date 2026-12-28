@@ -5,6 +5,12 @@ from .universe import symbols, saved_watchlist, EXCLUDED_STOCKS
 def env(k, default=""):
     return os.environ.get(k, default).strip()
 
+def _env_float(k, default=0.0):
+    try:
+        return float(env(k, "") or default)
+    except ValueError:
+        return default
+
 @dataclass
 class Config:
     storage_budget_gb: float = field(default_factory=lambda: float(env("STORAGE_BUDGET_GB","0")))
@@ -373,6 +379,15 @@ class Config:
     # that consults it. OFF = zero sends and zero behavioural change
     # to the shadow book.
     futures_sweep_sends_enabled: bool = field(default_factory=lambda: env("FUTURES_SWEEP_SENDS_ENABLED","false")=="true")
+    # Futures Sweep kill-switch reset (2026-12-28, Josh's decision
+    # after the 2026-12-23 trip): FUTURES_SWEEP_KS_RESET_AT carries
+    # an epoch-seconds marker; when it is newer than the marker
+    # recorded in the guard state, the engine zeroes the guard
+    # baseline (cum_pnl / hwm) and clears the latched stop on the
+    # next live-send hook. One-shot per marker value — re-arming
+    # again means setting a newer marker. Unset/unparseable = 0 =
+    # never resets.
+    futures_sweep_ks_reset_at: float = field(default_factory=lambda: _env_float("FUTURES_SWEEP_KS_RESET_AT", 0.0))
     # Predictive Zones C2 LIVE sends (2026-12-22, Josh's explicit
     # override of the never-live verdict gate for this arm only —
     # see files/predictive-zones-c2-live-send-override-2026-12-22.md):

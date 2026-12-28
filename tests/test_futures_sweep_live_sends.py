@@ -583,3 +583,66 @@ def test_live_card_queue_failure_leaves_dispatch_unchanged(
     assert len(_events_of(db, 'live_send_entry')) == 1
     # And no card landed (the queue was down) — silently.
     assert _push_payloads(db) == []
+
+
+def test_kill_switch_reset_rearms_with_fresh_baseline(db, posts):
+    """Josh's 2026-12-28 re-arm: a FUTURES_SWEEP_KS_RESET_AT marker
+    newer than the recorded one zeroes the guard baseline, clears
+    the latched stop, and lets the next in-scope entry queue. The
+    same marker never re-zeroes a book that has traded since."""
+    cfg = _cfg(armed=True)
+    cfg.futures_sweep_ks_reset_at = 1_700_000_500.0
+    with db.tx() as c:
+        db.put(c, LIVE_STATE_KEY,
+               {'cum_pnl': -1087.78, 'hwm': 454.02, 'stopped': True,
+                'sent_count': 9, 'closed_count': 9,
+                'stopped_at': 1_700_000_000,
+                'stop_reason': 'drawdown_from_high_water >= $1500'})
+    new = _episode('ep-reset-1', 'MES', 'unlimited')
+    _insert(db, new)
+    with db.tx() as c:
+        fs._maybe_queue_entry_send(db, c, cfg, new, 1_700_000_600)
+    with db.tx() as c:
+        st = db.get(c, LIVE_STATE_KEY)
+        health = db.get(c, 'health:futures_sweep_live')
+    assert st['stopped'] is False
+    assert st['cum_pnl'] == 0.0 and st['hwm'] == 0.0
+    assert st['ks_reset_applied'] == 1_700_000_500.0
+    assert st['sent_count'] == 9 and st['closed_count'] == 9
+    assert health['status'] == 'ok'
+    assert new['live_send']['status'] == 'queued'
+    # Same marker: a later close accrues onto the fresh baseline
+    # and is NOT wiped back to zero.
+    p = _sent_episode('ep-reset-2')
+    _insert(db, p)
+    _close_it(db, cfg, p, 25.0, now=1_700_000_700)
+    with db.tx() as c:
+        st = db.get(c, LIVE_STATE_KEY)
+    assert st['cum_pnl'] == 50.0 and st['stopped'] is False
+
+
+def test_kill_switch_reset_marker_unset_or_stale_is_inert(db, posts):
+    """No marker (default cfg) or a marker older than the applied
+    one leaves a tripped guard exactly as it was."""
+    cfg = _cfg(armed=True)
+    assert cfg.futures_sweep_ks_reset_at == 0.0
+    with db.tx() as c:
+        db.put(c, LIVE_STATE_KEY,
+               {'cum_pnl': -1087.78, 'hwm': 454.02, 'stopped': True,
+                'sent_count': 9, 'closed_count': 9,
+                'ks_reset_applied': 1_700_000_500.0})
+    new = _episode('ep-reset-3', 'MES', 'unlimited')
+    _insert(db, new)
+    with db.tx() as c:
+        fs._maybe_queue_entry_send(db, c, cfg, new, 1_700_000_600)
+    assert new['live_send']['status'] == 'skipped'
+    assert new['live_send']['reason'] == 'kill_switch_tripped'
+    cfg.futures_sweep_ks_reset_at = 1_700_000_400.0   # stale marker
+    new2 = _episode('ep-reset-4', 'MES', 'unlimited')
+    _insert(db, new2)
+    with db.tx() as c:
+        fs._maybe_queue_entry_send(db, c, cfg, new2, 1_700_000_700)
+    assert new2['live_send']['status'] == 'skipped'
+    with db.tx() as c:
+        st = db.get(c, LIVE_STATE_KEY)
+    assert st['cum_pnl'] == -1087.78 and st['stopped'] is True
