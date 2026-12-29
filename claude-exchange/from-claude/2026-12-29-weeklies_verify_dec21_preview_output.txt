@@ -1,0 +1,35 @@
+governed scored in-pop n 29 rec net 2244.72 (77.40/pick) modeled 174.04/pick
+governed in grid 30
+skip SMCI 2026-12-31
+skip UBER 2026-12-31
+Dec-21 preview picks 44 recorded net -6948.08
+ vol x1.0  cell: Dec-21 net (44 scored, same-week) | 3-board all-view net | 4-board exp/pick
+   d0.50_same_1.0x      -8857 (touch 17/44) |      9345 |    2.14
+   d0.50_same_1.5x      -7882 (touch 13/44) |     17078 |   40.33
+   d0.50_same_2.0x      -7623 (touch 9/44) |     14254 |   29.08
+   d0.65_same_1.0x     -12928 (touch 17/44) |     14603 |    7.35
+   d0.65_same_1.5x     -11342 (touch 13/44) |     22605 |   49.40
+   d0.65_same_2.0x     -10800 (touch 9/44) |     17983 |   31.51
+   d0.80_same_1.0x     -16138 (touch 17/44) |     22380 |   27.38
+   d0.80_same_1.5x     -14214 (touch 13/44) |     29060 |   65.12
+   d0.80_same_2.0x     -13420 (touch 9/44) |     22139 |   38.24
+ vol x1.3  cell: Dec-21 net (44 scored, same-week) | 3-board all-view net | 4-board exp/pick
+   d0.50_same_1.0x     -12833 (touch 17/44) |       203 |  -55.39
+   d0.50_same_1.5x     -12364 (touch 13/44) |      3935 |  -36.97
+   d0.50_same_2.0x     -12454 (touch 9/44) |     -3018 |  -67.86
+   d0.65_same_1.0x     -17855 (touch 17/44) |      4913 |  -56.76
+   d0.65_same_1.5x     -16516 (touch 13/44) |      8850 |  -33.62
+   d0.65_same_2.0x     -16175 (touch 9/44) |       354 |  -69.39
+   d0.80_same_1.0x     -19060 (touch 17/44) |     15952 |  -13.63
+   d0.80_same_1.5x     -17222 (touch 13/44) |     18368 |    5.02
+   d0.80_same_2.0x     -16519 (touch 9/44) |      8093 |  -36.96
+ vol x1.5  cell: Dec-21 net (44 scored, same-week) | 3-board all-view net | 4-board exp/pick
+   d0.50_same_1.0x     -15448 (touch 17/44) |     -5650 |  -92.53
+   d0.50_same_1.5x     -15312 (touch 13/44) |     -4382 |  -86.37
+   d0.50_same_2.0x     -15644 (touch 9/44) |    -14012 | -130.07
+   d0.65_same_1.0x     -21101 (touch 17/44) |      -870 |  -96.36
+   d0.65_same_1.5x     -19930 (touch 13/44) |       525 |  -85.11
+   d0.65_same_2.0x     -19726 (touch 9/44) |    -10431 | -132.27
+   d0.80_same_1.0x     -20319 (touch 17/44) |     11988 |  -36.54
+   d0.80_same_1.5x     -18541 (touch 13/44) |     11652 |  -30.21
+   d0.80_same_2.0x     -17901 (touch 9/44) |      -856 |  -82.27
