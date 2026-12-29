@@ -1,0 +1,106 @@
+{
+ "validation": {
+  "n_picks": 248,
+  "touch_scored": 213,
+  "arm_b_net_sum": -5833.16,
+  "hits_all_248": 185,
+  "hits_all_248_pct": 74.6,
+  "touches_scored_213": 171,
+  "recorded_wins_scored": 171,
+  "recorded_losses_scored": 42,
+  "real_vs_recorded_mismatch_scored": [],
+  "pass": true
+ },
+ "pooled": {
+  "n": 213,
+  "null_n": 213,
+  "actual_touches": 171,
+  "actual_rate_pct": 80.3,
+  "expected_touches": 144.48,
+  "expected_rate_pct": 67.8,
+  "gap_actual_minus_expected": 26.52,
+  "mirror_touches": 157,
+  "mirror_rate_pct": 73.7,
+  "paired": {
+   "both": 117,
+   "real_only": 54,
+   "mirror_only": 40,
+   "neither": 2
+  },
+  "mcnemar_exact_p": 0.17966501480803043
+ },
+ "by_board": {
+  "2026-11-30": {
+   "n": 53,
+   "null_n": 53,
+   "actual_touches": 48,
+   "actual_rate_pct": 90.6,
+   "expected_touches": 37.92,
+   "expected_rate_pct": 71.5,
+   "gap_actual_minus_expected": 10.08,
+   "mirror_touches": 34,
+   "mirror_rate_pct": 64.2,
+   "paired": {
+    "both": 29,
+    "real_only": 19,
+    "mirror_only": 5,
+    "neither": 0
+   },
+   "mcnemar_exact_p": 0.006610751152038574
+  },
+  "2026-12-07": {
+   "n": 59,
+   "null_n": 59,
+   "actual_touches": 50,
+   "actual_rate_pct": 84.7,
+   "expected_touches": 40.14,
+   "expected_rate_pct": 68.0,
+   "gap_actual_minus_expected": 9.86,
+   "mirror_touches": 49,
+   "mirror_rate_pct": 83.1,
+   "paired": {
+    "both": 40,
+    "real_only": 10,
+    "mirror_only": 9,
+    "neither": 0
+   },
+   "mcnemar_exact_p": 1.0
+  },
+  "2026-12-14": {
+   "n": 55,
+   "null_n": 55,
+   "actual_touches": 51,
+   "actual_rate_pct": 92.7,
+   "expected_touches": 37.84,
+   "expected_rate_pct": 68.8,
+   "gap_actual_minus_expected": 13.16,
+   "mirror_touches": 44,
+   "mirror_rate_pct": 80.0,
+   "paired": {
+    "both": 40,
+    "real_only": 11,
+    "mirror_only": 4,
+    "neither": 0
+   },
+   "mcnemar_exact_p": 0.11846923828125
+  },
+  "2026-12-21": {
+   "n": 46,
+   "null_n": 46,
+   "actual_touches": 22,
+   "actual_rate_pct": 47.8,
+   "expected_touches": 28.59,
+   "expected_rate_pct": 62.2,
+   "gap_actual_minus_expected": -6.59,
+   "mirror_touches": 30,
+   "mirror_rate_pct": 65.2,
+   "paired": {
+    "both": 8,
+    "real_only": 14,
+    "mirror_only": 22,
+    "neither": 2
+   },
+   "mcnemar_exact_p": 0.2429849540349096
+  }
+ }
+}

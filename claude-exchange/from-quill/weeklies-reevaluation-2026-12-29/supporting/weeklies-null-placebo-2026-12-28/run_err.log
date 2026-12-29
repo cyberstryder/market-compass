@@ -1,0 +1,20 @@
+picks assembled: 248
+touch-scored: 213
+  15Min bars 25/62
+  15Min bars 50/62
+  1Hour bars 25/62
+  1Hour bars 50/62
+{
+ "validation": {
+  "n_picks": 248,
+  "touch_scored": 213,
+  "arm_b_net_sum": -5833.16,
+  "hits_all_248": 185,
+  "hits_all_248_pct": 74.6,
+  "touches_scored_213": 171,
+  "recorded_wins_scored": 171,
+  "recorded_losses_scored": 42,
+  "real_vs_recorded_mismatch_scored": [],
+  "pass": true
+ }
+}

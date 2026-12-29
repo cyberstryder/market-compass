@@ -1,0 +1,518 @@
+{
+ "n_picks": 248,
+ "touch_scored": 213,
+ "in_population": 184,
+ "excluded": 64,
+ "gate3_accounting": {
+  "total": 248,
+  "in_population": 184,
+  "excluded_named": [
+   [
+    "2026-12-14",
+    "SMCI",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-14",
+    "UBER",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "AAPL",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ABBV",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ABNB",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "AMAT",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "AMD",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ARKK",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ARM",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ASML",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "AVGO",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "AXP",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "BABA",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "BAC",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "BKNG",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "CAT",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "COIN",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "COP",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "CRM",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "CRWD",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "CVX",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "DDOG",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "GE",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "GOOGL",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "GS",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "HD",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "INTC",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "IWM",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-30"
+   ],
+   [
+    "2026-12-21",
+    "JNJ",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "JPM",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "LOW",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MA",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MAR",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MARA",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MCD",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "META",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MRK",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MS",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MSTR",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "MU",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "NET",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "NFLX",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "NKE",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "NOW",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "NVDA",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ORCL",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "PANW",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "PFE",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "PLTR",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "QQQ",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "SBUX",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "SHOP",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "SMCI",
+    "CALL",
+    "no hourly bar on same-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "SMH",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "SNOW",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "TGT",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "TSM",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "UBER",
+    "CALL",
+    "no hourly bar on same-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "UNH",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "WFC",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "XLE",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "XLK",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "XOM",
+    "CALL",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ],
+   [
+    "2026-12-21",
+    "ZS",
+    "PUT",
+    "no hourly bar on next-week expiry session 2026-12-31"
+   ]
+  ],
+  "pass": true
+ },
+ "gate1a_15min_reproduction": {
+  "touches_scored_213": 171,
+  "hits_all_248": 185,
+  "mismatches_vs_recorded_status": [],
+  "pass": true
+ },
+ "recorded": {
+  "total": -5833.16,
+  "expectancy": -27.39,
+  "wins_n": 171,
+  "wins_avg": 55.86,
+  "losses_n": 42,
+  "losses_avg": -366.32
+ },
+ "gate1b_hourly_close_vs_record": {
+  "population": "touch-scored picks in the grid population",
+  "n": 165,
+  "hourly_close_touches": 139,
+  "recorded_touches_same_population": 147,
+  "differences": [
+   {
+    "week": "2026-11-30",
+    "ticker": "CRM",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-11-30T12:45:00-05:00",
+    "best_hourly_close_excursion_frac": 0.825
+   },
+   {
+    "week": "2026-11-30",
+    "ticker": "NFLX",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-12-01T11:00:00-05:00",
+    "best_hourly_close_excursion_frac": 0.629
+   },
+   {
+    "week": "2026-11-30",
+    "ticker": "ORCL",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-11-30T15:45:00-05:00",
+    "best_hourly_close_excursion_frac": 0.863
+   },
+   {
+    "week": "2026-11-30",
+    "ticker": "UBER",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-12-02T09:30:00-05:00",
+    "best_hourly_close_excursion_frac": 0.733
+   },
+   {
+    "week": "2026-12-07",
+    "ticker": "ABBV",
+    "dir": "PUT",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-12-08T09:45:00-05:00",
+    "best_hourly_close_excursion_frac": 0.812
+   },
+   {
+    "week": "2026-12-07",
+    "ticker": "ASML",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-12-08T09:30:00-05:00",
+    "best_hourly_close_excursion_frac": 0.381
+   },
+   {
+    "week": "2026-12-07",
+    "ticker": "PFE",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-12-08T10:15:00-05:00",
+    "best_hourly_close_excursion_frac": 0.541
+   },
+   {
+    "week": "2026-12-14",
+    "ticker": "BKNG",
+    "dir": "CALL",
+    "recorded_status": "WIN",
+    "hourly_close_touched": false,
+    "first_15min_touch": "2026-12-15T09:30:00-05:00",
+    "best_hourly_close_excursion_frac": 0.0
+   }
+  ],
+  "note": "The grid walks hourly CLOSES (protocol); the record was scored on 15-min bar highs/lows. A 15-min poke through the target that closes the hour back inside is a recorded touch but not an hourly-close touch. Every difference is listed with its evidence."
+ },
+ "gate2_modeled_vs_recorded": {
+  "modeled_baseline_all_view": {
+   "n": 184,
+   "total_net": 9453.8,
+   "expectancy": 51.38,
+   "pf": 1.64,
+   "win_pct": 75.0
+  },
+  "recorded_all_213": {
+   "total": -5833.16,
+   "expectancy": -27.39,
+   "wins_n": 171,
+   "wins_avg": 55.86,
+   "losses_n": 42,
+   "losses_avg": -366.32
+  },
+  "recorded_governed_scored": {
+   "n": 36,
+   "total": 620.48,
+   "expectancy": 17.24
+  },
+  "sigma_crosscheck": {
+   "n_compared": 213,
+   "max_abs_diff_vs_stored": 4.9852350087788155e-06
+  }
+ }
+}

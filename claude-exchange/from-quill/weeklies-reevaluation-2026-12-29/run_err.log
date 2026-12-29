@@ -1,0 +1,74 @@
+picks assembled: 248
+governed 2026-11-30: 10 selected, 1 unpriced
+governed 2026-12-07: 10 selected, 0 unpriced
+governed 2026-12-14: 10 selected, 1 unpriced
+governed 2026-12-21: 10 selected, 0 unpriced
+stored sigmas: 213
+  1Hour bars 25/62
+  1Hour bars 50/62
+in-population: 184  excluded: 64
+  EXCLUDED 2026-12-14 SMCI PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-14 UBER PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 AAPL CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ABBV PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ABNB CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 AMAT CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 AMD CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ARKK PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ARM CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ASML CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 AVGO CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 AXP PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 BABA CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 BAC PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 BKNG CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 CAT CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 COIN PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 COP CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 CRM PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 CRWD CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 CVX CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 DDOG CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 GE PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 GOOGL CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 GS CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 HD CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 INTC CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 IWM PUT: no hourly bar on next-week expiry session 2026-12-30
+  EXCLUDED 2026-12-21 JNJ PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 JPM CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 LOW PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MA CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MAR CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MARA CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MCD PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 META CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MRK PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MS CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MSTR CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 MU PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 NET PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 NFLX CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 NKE PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 NOW PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 NVDA CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ORCL CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 PANW PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 PFE PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 PLTR CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 QQQ CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 SBUX PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 SHOP PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 SMCI CALL: no hourly bar on same-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 SMH CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 SNOW CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 TGT CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 TSM CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 UBER CALL: no hourly bar on same-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 UNH PUT: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 WFC CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 XLE CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 XLK CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 XOM CALL: no hourly bar on next-week expiry session 2026-12-31
+  EXCLUDED 2026-12-21 ZS PUT: no hourly bar on next-week expiry session 2026-12-31
+gate1a: touches=171 mismatches=0 pass=True
