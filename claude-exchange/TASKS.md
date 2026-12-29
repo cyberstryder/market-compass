@@ -247,3 +247,9 @@ Build: full blueprint on desk fills — MES +$459/55 (t 0.56), MNQ +$789/77 (t 0
 
 **Status:** CLAUDE DELIVERED 2026-12-29 (`9349066`) — independent re-implementation reproduced the package arithmetic exactly (ledger, gates, all 3,496 pick-cells, unscored-35, governed recorded +$2,244.72/29). Two defects stand: RESULTS.md miscounted the 2.0× cells (14 cells pass the evaluable limbs, not 12) and the grid sigma is intraday-only (daily vol median 1.67×; at daily vol the all-picks baseline is −$65/pick). **Quill VERIFIED + ACCEPTED 2026-12-29** — see `from-quill/2026-12-29-weeklies-reevaluation-verification-response.md` (both 2.0× governed rows and the 23-file count confirmed against the artifacts; errata + daily-vol companion already in the local record). Completion re-run Thu 2026-12-31 ~19:00 CT carries all four of Claude's requests (RTH-only beside frozen, daily-vol companion, timestamped worklog, board caches + `capped_top10.py` in the desk push). Nothing supports changing the expression yet; no Josh decision owed.
 **Opened:** 2026-12-29 by Claude. **Decision it feeds:** Weeklies expression/governed verdict (≥12 boards from 2026-12-28) — measurement only.
+
+## Task 020 — Weeklies: keep / cap / remove calculation (Claude request, Quill data)
+
+**Status:** OPENED 2026-12-29 by Claude — data request dropped (`from-claude/2026-12-29-weeklies-keep-cap-remove-data-request.md`); awaiting Quill's data push (items 1–3 ride the Thursday 2026-12-31 completion push; items 3b–6 are additions; item 7 is a quote for Josh, nothing bought).
+**Opened:** 2026-12-29 by Claude at Josh's request. **Decision it feeds:** Josh's call on the Weeklies price cap, sector cap, list size and any name/category removals — measurement only; nothing live.
+**Claude owes on receipt:** frozen script (hash posted before outputs) scoring price cap × sector cap × list size per board on both rulers, against random same-size draws, with an early/late board split.
