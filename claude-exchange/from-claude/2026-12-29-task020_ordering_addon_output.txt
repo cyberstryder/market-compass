@@ -1,0 +1,25 @@
+2026-10-19 quality natives 67 {'quality_rank': 67, 'cost_rank': 0, 'board_rank': 0, 'quality_score': 67}
+2026-10-26 quality natives 66 {'quality_rank': 66, 'cost_rank': 0, 'board_rank': 0, 'quality_score': 66}
+2026-11-02 cost natives 63 {'quality_rank': 63, 'cost_rank': 63, 'board_rank': 0, 'quality_score': 63}
+2026-11-09 cost natives 66 {'quality_rank': 66, 'cost_rank': 64, 'board_rank': 0, 'quality_score': 66}
+2026-11-16 cost natives 67 {'quality_rank': 67, 'cost_rank': 67, 'board_rank': 0, 'quality_score': 67}
+2026-11-23 cost natives 62 {'quality_rank': 62, 'cost_rank': 61, 'board_rank': 0, 'quality_score': 62}
+2026-11-30 board_rank natives 62 {'quality_rank': 62, 'cost_rank': 61, 'board_rank': 62, 'quality_score': 62}
+2026-12-07 board_rank natives 62 {'quality_rank': 62, 'cost_rank': 62, 'board_rank': 62, 'quality_score': 62}
+2026-12-14 board_rank natives 62 {'quality_rank': 62, 'cost_rank': 61, 'board_rank': 62, 'quality_score': 62}
+  touch size  5 order actual       : boards 9  total   19388  mean/board   2154 |   2159   8772    258   1482   1750   1196   1050    410   2311
+  touch size  5 order quality_rank : boards 9  total   15391  mean/board   1710 |   2159   8772   2613    658   1297   1521   -583    289  -1335
+  touch size  5 order cost_rank    : boards 7  total    9372  mean/board   1339 |    n/a    n/a    258   1482   1750   1196    780   1093   2812
+  touch size  5 order board_rank   : boards 3  total    3771  mean/board   1257 |    n/a    n/a    n/a    n/a    n/a    n/a   1050    410   2311
+  touch size 10 order actual       : boards 9  total   12948  mean/board   1439 |   2758   2848    572   1449    715   1770   1489    579    768
+  touch size 10 order quality_rank : boards 9  total    6844  mean/board    760 |   2758   2848    327   -256    707    -68    412   -118    234
+  touch size 10 order cost_rank    : boards 7  total    6922  mean/board    989 |    n/a    n/a    572   1449    715   1770    -47   -393   2855
+  touch size 10 order board_rank   : boards 3  total    2836  mean/board    945 |    n/a    n/a    n/a    n/a    n/a    n/a   1489    579    768
+  hold  size  5 order actual       : boards 8  total   27964  mean/board   3495 |   1957  11798  17934  -8215  12495   4444  -6331  -6119
+  hold  size  5 order quality_rank : boards 8  total   32014  mean/board   4002 |   1957  11798  16375  -9976  23277  -1064  -2415  -7937
+  hold  size  5 order cost_rank    : boards 6  total   39947  mean/board   6658 |    n/a    n/a  17934  -8215  12495   4444   6406   6882
+  hold  size  5 order board_rank   : boards 2  total  -12450  mean/board  -6225 |    n/a    n/a    n/a    n/a    n/a    n/a  -6331  -6119
+  hold  size 10 order actual       : boards 8  total   18383  mean/board   2298 |    944   4356  11558  -2297   6469   -364  -1379   -902
+  hold  size 10 order quality_rank : boards 8  total   22984  mean/board   2873 |    944   4356   6205  -9089  24075   3261  -2800  -3967
+  hold  size 10 order cost_rank    : boards 6  total   15226  mean/board   2538 |    n/a    n/a  11558  -2297   6469   -364  -1576   1438
+  hold  size 10 order board_rank   : boards 2  total   -2282  mean/board  -1141 |    n/a    n/a    n/a    n/a    n/a    n/a  -1379   -902
