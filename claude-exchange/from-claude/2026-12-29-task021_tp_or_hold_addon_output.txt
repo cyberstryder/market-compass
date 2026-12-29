@@ -1,0 +1,6 @@
+GOVERNED top-10  TPH missing=$0    | total    9857  boards+ 9/10  worst  -2581  early    7832  late    2025 | 1-each    2938 | missing 4 |   2758   2358    572   1449    695   1770   1489    579    768  -2581
+GOVERNED top-10  TPH missing=-100% | total    5847  boards+ 9/10  worst  -5587  early    6828  late    -981 | 1-each     437 | missing 4 |   1754   2358    572   1449    695   1770   1489    579    768  -5587
+TOP5             TPH missing=$0    | total   17141  boards+ 9/10  worst  -1336  early   13511  late    3631 | 1-each    3472 | missing 1 |   2159   7861    258   1482   1750   1196   1050    410   2311  -1336
+TOP5             TPH missing=-100% | total   15137  boards+ 9/10  worst  -3341  early   13511  late    1626 | 1-each    2910 | missing 1 |   2159   7861    258   1482   1750   1196   1050    410   2311  -3341
+BOARD            TPH missing=$0    | total   -6556  boards+ 3/10  worst  -3019  early   -2266  late   -4290 | 1-each  -38071 | missing 48 |     -6    385   -563  -1396   -685   -983     86  -1377   1003  -3019
+BOARD            TPH missing=-100% | total  -14209  boards+ 1/10  worst  -5287  early   -5024  late   -9185 | 1-each  -62857 | missing 48 |   -606    228  -1042  -2022  -1583  -1311   -408  -1863   -315  -5287
