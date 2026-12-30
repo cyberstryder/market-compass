@@ -49,7 +49,21 @@ def test_health_never_enters_a_transaction(cfg, monkeypatch):
         real_tx = Store.tx
 
         def counting_tx(self):
-            entered.append(1)
+            # Count only transactions entered from inside the /health
+            # handler itself. The TestClient lifespan also runs app
+            # background workers in-process, and a worker entering a
+            # transaction while the patch is installed was counted too —
+            # that race failed this test in CI on 2026-12-28
+            # (assert [1] == []) even though /health never touched the
+            # DB. Scoping the count to stacks that pass through the
+            # health endpoint keeps the assertion exactly about /health:
+            # if the handler (or anything it calls) enters a
+            # transaction, its frame is on the stack and the call counts.
+            import inspect
+            for frame in inspect.stack():
+                if frame.function == "health" and frame.filename.endswith("app.py"):
+                    entered.append(1)
+                    break
             return real_tx(self)
         monkeypatch.setattr(Store, "tx", counting_tx)
         try:

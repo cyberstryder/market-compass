@@ -245,6 +245,17 @@ def test_running_worker_publishes_shadow_health_without_enabling_sender(db,monke
     from compass import native_smoothers
     class Stopped(Exception):pass
     async def stop(_):raise Stopped()
+    # native_smoothers.run() builds a default httpx.Client, which reads
+    # proxy settings from the ambient environment (trust_env). A sandbox
+    # NO_PROXY containing bracketed IPv6 entries ('[::1]') makes httpx's
+    # URLPattern parsing raise InvalidURL("Invalid port: ':1]'") before
+    # the worker loop even starts — an environment artifact, not worker
+    # behaviour (the test passes in CI, which sets no such variables).
+    # Isolate the test from the ambient proxy env; what run() does with
+    # the client is unchanged.
+    for var in ('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY',
+                'http_proxy','https_proxy','all_proxy','no_proxy'):
+        monkeypatch.delenv(var,raising=False)
     monkeypatch.setattr(native_smoothers,'Data',lambda *args:SimpleNamespace())
     monkeypatch.setattr(native_smoothers,'schedule',lambda *args:None)
     monkeypatch.setattr(asyncio,'sleep',stop)

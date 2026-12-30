@@ -145,8 +145,17 @@ def test_quote_writer_failure_surfaces_and_stream_survives(caplog):
             quote_batch=broken,subscription_batch=lambda rows:None,db=SimpleNamespace(health=lambda *a,**k:None))
         task=asyncio.create_task(consume(WS(),c))
         try:
-            for _ in range(80):
-                if len(attempts)>=3:break
+            # Wait for the drop to actually be surfaced, not merely for
+            # the third attempt to start: cancelling the moment
+            # attempts hits 3 can land inside that attempt, and
+            # persist_batch's cancellation path then treats the batch as
+            # committed, so 'dropped after retries' is never logged.
+            # That race failed this test in CI on 2026-12-28 (attempts
+            # 1/3 and 2/3 warnings present, no drop line). The assertions
+            # below are unchanged; only the wait now covers the event
+            # the final assertion checks.
+            for _ in range(200):
+                if len(attempts)>=3 and 'dropped after retries' in caplog.text:break
                 await asyncio.sleep(.05)
             assert len(attempts)>=3  # the batch was retried, not fatal on first failure
             assert not task.done()   # and the stream is still alive

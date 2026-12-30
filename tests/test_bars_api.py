@@ -23,6 +23,15 @@ def make_client(tmp_path, monkeypatch):
     cfg.db = 'sqlite:///' + db_path
     cfg.password = 'test-password-12345678'
     cfg.local = True
+    # These are web-role endpoint tests (the production dashboard role).
+    # The default role 'all' also starts the full collector+engine worker
+    # fleet against this throwaway sqlite DB; those workers' write
+    # contention intermittently locks the test's own writes for the full
+    # sqlite timeout (observed in a local full-suite run 2026-12-29:
+    # seed_bars -> OperationalError 'database is locked') and stretches
+    # each test past 100s of shutdown drain. Role 'web' spawns no such
+    # workers, and the routes under test are unchanged.
+    cfg.role = 'web'
     db = Store(cfg.db)
     db.initialize()
     app = create_app(cfg)

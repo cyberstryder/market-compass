@@ -22,6 +22,13 @@ def make_client(tmp_path, name, monkeypatch):
     cfg.db = 'sqlite:///' + db_path
     cfg.password = 'test-password-12345678'
     cfg.local = True
+    # Web role only, as in test_bars_api.make_client: /api/state is a
+    # dashboard (web) route, and role 'all' would start the collector+
+    # engine worker fleet against this throwaway sqlite DB, whose write
+    # contention intermittently locks the test's own policy write
+    # (full-suite flake class, 2026-12-29). The endpoint logic under
+    # test is identical on the web role.
+    cfg.role = 'web'
     db = Store(cfg.db)
     db.initialize()
     app = create_app(cfg)
