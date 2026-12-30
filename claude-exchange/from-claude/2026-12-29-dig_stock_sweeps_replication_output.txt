@@ -1,0 +1,27 @@
+sessions 20 tickers 62
+ALL 62 tickers               n  949  net $   11634  PF$ 1.15 | mean  -2.94 bps  PF(bps) 0.92  win 52%  after 3bps cost  -5.94 bps | day-clustered t -0.43 (20 days)
+BOOK names (13 of 23)        n  208  net $    9422  PF$ 1.76 | mean   8.36 bps  PF(bps) 1.27  win 58%  after 3bps cost   5.36 bps | day-clustered t 0.65 (20 days)
+NON-book names (49)          n  741  net $    2212  PF$ 1.03 | mean  -6.11 bps  PF(bps) 0.84  win 51%  after 3bps cost  -9.11 bps | day-clustered t -1.01 (20 days)
+  book, long                 n   77  net $    1010  PF$ 1.21 | mean   3.58 bps  PF(bps) 1.15  win 57%  after 3bps cost   0.58 bps | day-clustered t 0.44 (18 days)
+  book, short                n  131  net $    8412  PF$ 2.10 | mean  11.18 bps  PF(bps) 1.32  win 58%  after 3bps cost   8.18 bps | day-clustered t 0.51 (20 days)
+  non-book, long             n  350  net $    2808  PF$ 1.11 | mean  -5.68 bps  PF(bps) 0.83  win 53%  after 3bps cost  -8.68 bps | day-clustered t -0.75 (20 days)
+  non-book, short            n  391  net $    -596  PF$ 0.99 | mean  -6.51 bps  PF(bps) 0.84  win 50%  after 3bps cost  -9.51 bps | day-clustered t -0.46 (20 days)
+-- book names individually (net $ on 100 shares | mean bps | n):
+   AMD   $    5928    74.9 bps  n  18  px ~454
+   SMH   $    2714    38.2 bps  n  17  px ~442
+   QQQ   $    1507    12.3 bps  n  19  px ~660
+   BABA  $     285    20.6 bps  n  16  px ~85
+   SBUX  $     221    11.9 bps  n  17  px ~106
+   SHOP  $     123     2.3 bps  n  16  px ~160
+   MARA  $     -16   -23.5 bps  n  13  px ~5
+   BAC   $     -50    -7.9 bps  n  14  px ~47
+   NFLX  $    -106   -15.9 bps  n  11  px ~61
+   BKNG  $    -131    -4.3 bps  n  20  px ~151
+   AAPL  $    -203    -4.2 bps  n  14  px ~340
+   XLK   $    -242    -6.8 bps  n  20  px ~162
+   ZS    $    -608   -14.4 bps  n  13  px ~281
+   BKNG share of book $ net: -1% ; book net ex-BKNG $9553
+-- non-book names, top/bottom by mean bps (n>=10):
+   positive names 22 of 49 | best [('TSM', 31.8, 13), ('ASML', 30.5, 15), ('MU', 28.3, 13), ('SNOW', 26.2, 16), ('AXP', 19.3, 13), ('COP', 14.7, 12)] | worst [('NVDA', -35.3, 15), ('ORCL', -35.3, 22), ('INTC', -37.7, 17), ('COIN', -37.7, 14), ('MSTR', -40.7, 14), ('SMCI', -83.3, 14)]
+-- by exit reason (all): {'flatten': (293, 62.1), 'stop': (546, -47.8), 'vwap': (110, 46.6)}
+-- by week (all, mean bps, n): {'2026-11-30': (-20.9, 244), '2026-12-07': (20.4, 231), '2026-12-14': (-4.4, 216), '2026-12-21': (-5.6, 258)}

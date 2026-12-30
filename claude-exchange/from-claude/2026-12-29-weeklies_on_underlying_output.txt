@@ -1,0 +1,34 @@
+GOVERNED top-10            n  79  mean  161.5 bps/pick  win 95%  avg win   186  avg loss   -291  worst   -425 | per-board mean bps:   170   207   162   185   168   178   178    32 | boards+ 8/8  t(boards) 8.44
+TOP5                       n  40  mean  206.9 bps/pick  win 98%  avg win   222  avg loss   -398  worst   -398 | per-board mean bps:   200   245   250   240   215   215   215    75 | boards+ 8/8  t(boards) 10.46
+top-10 no caps             n  80  mean  144.2 bps/pick  win 91%  avg win   195  avg loss   -381  worst   -948 | per-board mean bps:   193   212   157    85   182   183   183   -42 | boards+ 7/8  t(boards) 4.84
+BOARD                      n 464  mean   48.9 bps/pick  win 84%  avg win   164  avg loss   -536  worst  -2212 | per-board mean bps:   -45    54    11    67   112    61   164   -28 | boards+ 6/8  t(boards) 2.02
+mean target distance: governed 184 bps, board 163 bps
+governed per-board mean 159.9 bps vs random-10 mean 49.2 bps; beats 100.0% of draws
+ governed CALL 37 mean 149.4 bps
+ governed PUT 42 mean 172.2 bps
+===== robustness: recompute from hourly bars (independent of the recorded status)
+  GOVERNED top-10  entry=rec    pick   n  80 touch  92%  mean  157.6 bps  avg loss   -202 worst   -425 |   170   207   162   185   168   178   163    28
+  GOVERNED top-10  entry=rec    MIRROR n  80 touch  65%  mean -112.8 bps  avg loss   -700 worst  -2471 |  -526   -59  -360  -252  -127   178    77   167
+  GOVERNED top-10  entry=open11 pick   n  80 touch  90%  mean  133.2 bps  avg loss   -503 worst  -1311 |   172   202    15   107   166   178   171    55
+  GOVERNED top-10  entry=open11 MIRROR n  80 touch  69%  mean  -67.3 bps  avg loss   -746 worst  -2500 |  -464    73  -369  -109   -81   178    89   146
+  TOP5             entry=rec    pick   n  40 touch  98%  mean  206.9 bps  avg loss   -398 worst   -398 |   200   245   250   240   215   215   215    75
+  TOP5             entry=rec    MIRROR n  40 touch  55%  mean -252.0 bps  avg loss   -873 worst  -2471 |  -961   -15  -900  -544   -78   215    52   215
+  TOP5             entry=open11 pick   n  40 touch  98%  mean  206.7 bps  avg loss   -411 worst   -411 |   203   242   248   244   212   214   217    72
+  TOP5             entry=open11 MIRROR n  40 touch  65%  mean -162.9 bps  avg loss  -1035 worst  -2500 |  -854   242  -917  -299    26   214    69   214
+  BOARD            entry=rec    pick   n 486 touch  77%  mean   22.1 bps  avg loss   -463 worst  -2212 |   -70    36   -33    56    80    38   111   -45
+  BOARD            entry=rec    MIRROR n 486 touch  72%  mean  -27.4 bps  avg loss   -561 worst  -2471 |  -262    33  -135  -104    31    64    75    67
+  BOARD            entry=open11 pick   n 486 touch  76%  mean   22.8 bps  avg loss   -465 worst  -2103 |   -56    74   -59    51    65    29   114   -35
+  BOARD            entry=open11 MIRROR n 486 touch  73%  mean  -30.7 bps  avg loss   -590 worst  -2500 |  -210    57  -289   -46    47    57    75    59
+recorded entry price inside the Monday 10:00-11:00 ET bar range: 486 of 486 | mean move from recorded entry to the 11:00 open, in the pick direction: 8.6 bps
+===== rank decay (entry = Monday 11:00 ET open, TP at target else hold to expiry close, 3 bps round-trip cost)
+  board rank  1- 5  n  40  touch  98%  mean  203.8 bps  mirror  -77.9 bps | boards+ 8/8 |   242   239   205   241   209   211   214    69
+  board rank  6-10  n  40  touch  78%  mean   41.9 bps  mirror  -72.1 bps | boards+ 5/8 |   143   169  -192   -55   147   147   131  -154
+  board rank 11-20  n  80  touch  82%  mean   62.3 bps  mirror  -26.4 bps | boards+ 7/8 |    21    -3   178    78    50    39    57    78
+  board rank 21-30  n  80  touch  76%  mean   -3.1 bps  mirror  -50.7 bps | boards+ 4/8 |  -174   -52  -179    90   148   -34   105    70
+  board rank 31-45  n 117  touch  68%  mean  -48.5 bps  mirror    5.5 bps | boards+ 4/8 |  -250    68  -158   -68    17     6   105  -100
+  board rank 46-70  n 129  touch  73%  mean    5.5 bps  mirror  -37.7 bps | boards+ 3/8 |    -7   113   -93    83   -16   -16   113  -114
+===== dollars: $10,000 per board in SHARES, equal weight, governed top-10, entry Monday 11:00 ET open, 3 bps cost
+  governed top-10  total $1041 over 8 boards | per board:  169  199   12  104  163  175  168   52 | worst board $12
+  top-5            total $1630 over 8 boards | per board:  200  239  245  241  209  211  214   69 | worst board $69
+governed picks, day of touch (0=Mon): {0: 24, 1: 27, 2: 13, 3: 7, 4: 1, 'none': 8}
+governed tickers by frequency: [('QQQ', 7), ('UNH', 6), ('INTC', 5), ('SNOW', 5), ('MSTR', 5), ('NOW', 5), ('AXP', 5), ('UBER', 4), ('SMCI', 4), ('NVDA', 4), ('AMD', 4), ('CAT', 4), ('META', 4), ('MARA', 3)]
