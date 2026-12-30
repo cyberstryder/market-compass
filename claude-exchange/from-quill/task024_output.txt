@@ -1,0 +1,19 @@
+symbols 163 | symbol-sessions 82211 | skipped: missing a price 818, under $5 2271, no prior session 588 | gap days set aside 7322 | eligible 71228 | 2024-10-23 .. 2026-10-28
+== R1 cross-sectional fade (PRIMARY)
+  HOLDOUT, before 2026-11-02 (the verdict sample): sessions 504 | mean -10.0 bps/day after costs, 95% [-18.1, -2.0] | positive 41% | halves -5.5 -14.6 | without best 5% -21.4 | long leg -1.9 short leg -2.1 | worst day -344 best 548
+  seen window, 2026-11-02 on (never counts): 0 sessions
+    holdout 2024: sessions 48 | mean -24.0 bps/day after costs, 95% [-49.7, 1.0] | positive 33% | halves -23.5 -24.4 | without best 5% -30.9 | long leg -7.1 short leg -10.8 | worst day -344 best 147
+    holdout 2025: sessions 249 | mean -3.7 bps/day after costs, 95% [-15.9, 8.8] | positive 44% | halves 6.1 -13.4 | without best 5% -16.6 | long leg 1.5 short leg 0.8 | worst day -324 best 548
+    holdout 2026: sessions 207 | mean -14.5 bps/day after costs, 95% [-25.8, -3.3] | positive 40% | halves -13.6 -15.4 | without best 5% -23.7 | long leg -4.9 short leg -3.6 | worst day -265 best 202
+  holdout, rest-of-day return vs universe by morning fifth (weakest -> strongest), bps: -3.1 0.1 0.3 0.4 2.3
+== R2 threshold fade (context), holdout
+  no gap |M|>=1%: trades 30914 on 505 days | mean -6.4 bps/trade, win 49% | per-day mean -6.1 bps, 95% [-11.5, -0.8] | worst trade -5000
+  no gap |M|>=2%: trades 13326 on 505 days | mean -8.6 bps/trade, win 49% | per-day mean -8.0 bps, 95% [-16.8, 0.9] | worst trade -5000
+  no gap |M|>=3%: trades 6474 on 503 days | mean -9.8 bps/trade, win 49% | per-day mean -4.6 bps, 95% [-17.4, 8.2] | worst trade -2492
+  GAP DAYS only |M|>=1%: trades 5360 on 504 days | mean -21.2 bps/trade, win 48% | per-day mean -18.4 bps, 95% [-33.8, -2.8] | worst trade -2728
+  GAP DAYS only |M|>=2%: trades 3777 on 494 days | mean -28.2 bps/trade, win 48% | per-day mean -24.3 bps, 95% [-43.5, -4.8] | worst trade -2728
+  GAP DAYS only |M|>=3%: trades 2631 on 475 days | mean -29.9 bps/trade, win 49% | per-day mean -35.0 bps, 95% [-60.9, -10.6] | worst trade -2728
+== R1 including gap days in the ranking (context)
+  holdout: sessions 505 | mean -15.3 bps/day after costs, 95% [-24.1, -6.4] | positive 42% | halves -13.4 -17.1 | without best 5% -27.8 | long leg -4.5 short leg -4.8 | worst day -402 best 467
+R1 limbs {'L0_sessions_ge_250': True, 'L1_lower_bound_gt_0': np.False_, 'L2_both_halves_gt_0': np.False_, 'L3_without_best_5pct_gt_0': np.False_, 'L4_both_legs_gt_0': np.False_}
+VERDICT: FAIL
