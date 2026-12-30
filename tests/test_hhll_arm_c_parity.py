@@ -64,6 +64,23 @@ WIN_START, WIN_END = dt.date(2026, 12, 7), dt.date(2026, 12, 28)
 
 pd = pytest.importorskip("pandas")
 
+# The parity gate runs against the book's VM-local research store
+# (stored 1-minute bars + recorded ledger). That store is research
+# data, not repo content, so it does not exist in a bare checkout
+# (e.g. CI). Where the store is absent the gate cannot run at all —
+# skip the module; where it is present every assertion below runs
+# in full.
+if not (BOOK.is_dir()
+        and all((STORE / f"{r}.parquet").exists() for r in ROOTS)
+        and (BOOK / "state.json").exists()
+        and (BOOK / "trades_fwd.jsonl").exists()
+        and (BOOK / "fence-2026-12-29" / "results.json").exists()
+        and (BOOK / "fence-2026-12-29" / "code"
+             / "shadow_fence.py").exists()):
+    pytest.skip("HH/LL forward research store not present on this "
+                "machine (VM-local data, not in the repo)",
+                allow_module_level=True)
+
 
 def _scored_dates():
     state = json.loads((BOOK / "state.json").read_text())
