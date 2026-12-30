@@ -13,9 +13,11 @@ class Fake:
     def __init__(self):
         self.calls=[];self.images={s:OLD for _,s in m.SERVICES};self.repo=None
         self.status='SUCCESS';self.replica=1;self.health='/health';self.busy=False;self.bad_meta=False
+        self.health_by_service={}
+    def health_for(self,sid):return self.health_by_service.get(sid,self.health)
     def __call__(self,q,v,**kwargs):
         self.calls.append((q,v))
-        if q==m.INSTANCE:return {'serviceInstance':dict(source=dict(image=self.images[v['s']],repo=self.repo),numReplicas=self.replica,healthcheckPath=self.health,latestDeployment=dict(status='BUILDING' if self.busy else 'SUCCESS'))}
+        if q==m.INSTANCE:return {'serviceInstance':dict(source=dict(image=self.images[v['s']],repo=self.repo),numReplicas=self.replica,healthcheckPath=self.health_for(v['s']),latestDeployment=dict(status='BUILDING' if self.busy else 'SUCCESS'))}
         if q==m.UPDATE:
             self.images[v['s']]=v['i']['source']['image'];return {'serviceInstanceUpdate':True}
         if q==m.DEPLOY:return {'serviceInstanceDeployV2':v['s']}
@@ -37,6 +39,21 @@ def test_superseded_commit_never_touches_railway(tmp_path):
 def test_all_targets_preflight_before_any_mutation(field,value,tmp_path):
     api=Fake();setattr(api,field,value)
     with pytest.raises(m.ReleaseError):m.promote(IMAGE,SHA,api,head=lambda:SHA,receipt_path=tmp_path/'receipt.json')
+    assert not any(q in (m.UPDATE,m.DEPLOY) for q,_ in api.calls)
+
+def test_collector_without_healthcheck_gate_still_promotes(tmp_path):
+    # Operator decision 2026-12-30: the collector runs with no /health gate
+    # (Railway probe loss); its configured path is accepted as-is.
+    api=Fake();api.health_by_service={m.SERVICES[1][1]:None}
+    result=m.promote(IMAGE,SHA,api,head=lambda:SHA,receipt_path=tmp_path/'receipt.json')
+    assert [i['name'] for i in result['services']]==['dashboard','collector','engine']
+    assert all(i['verified'] for i in result['services'])
+
+@pytest.mark.parametrize('service_index',[0,2])
+def test_dashboard_and_engine_still_require_health_gate(tmp_path,service_index):
+    api=Fake();api.health_by_service={m.SERVICES[service_index][1]:None}
+    with pytest.raises(m.ReleaseError,match='deployment gate'):
+        m.promote(IMAGE,SHA,api,head=lambda:SHA,receipt_path=tmp_path/'receipt.json')
     assert not any(q in (m.UPDATE,m.DEPLOY) for q,_ in api.calls)
 
 def test_same_digest_sequential_deployments_and_receipts(tmp_path):

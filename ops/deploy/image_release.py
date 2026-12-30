@@ -118,7 +118,12 @@ def promote(image, revision, api, head=current_main, sleep=time.sleep,
             raise ReleaseError(name+': private image source cutover is not configured')
         if (instance.get('latestDeployment') or {}).get('status') in BUSY:
             raise ReleaseError(name+': another deployment is active')
-        if instance.get('healthcheckPath')!='/health':
+        # The collector's /health gate is disabled by operator decision
+        # (2026-12-30): Railway's checker recorded every probe as
+        # unavailable while the healthy collector answered in ~0.02 ms, at
+        # both the 300s and 600s windows, so collector deployments now cut
+        # over on container start. Dashboard and engine keep the gate.
+        if name!='collector' and instance.get('healthcheckPath')!='/health':
             raise ReleaseError(name+': expected /health deployment gate is missing')
         instances[service] = instance
     receipt = dict(image=image,revision=revision,project=PROJECT,environment=ENVIRONMENT,services=[])
