@@ -1459,7 +1459,11 @@ a{color:#888}</style></head><body>
         since/until window on the record date. The cursor is the
         date itself: page by feeding the returned next_after_date
         back until it comes back null. Page size capped at 200,
-        like the sibling exports. Read-only."""
+        like the sibling exports. Read-only. Since 2026-12-30 the
+        response also carries the shadow second-look lines
+        (daily_spread:second_look: rows, same paging window) in
+        'second_looks' — the registered forward measurement beside
+        the book; the day rows and ledger are unchanged."""
         import logging
         from datetime import datetime as _dt
         for name, value in (('since', since), ('until', until),
@@ -1476,17 +1480,24 @@ a{color:#888}</style></head><body>
             return JSONResponse({'ok': False, 'error': 'limit must be 1-200'}, status_code=400)
         try:
             from . import daily_spread
+            from . import daily_spread_second_look
             with db.tx() as c:
                 rows = daily_spread.export_days(
                     db, c, since=since, until=until,
                     after_date=after_date, limit=limit)
                 snap = daily_spread.ledger_snapshot(db, c)
+                second_looks = \
+                    daily_spread_second_look.export_second_looks(
+                        db, c, since=since, until=until,
+                        after_date=after_date, limit=limit)
             last = rows[-1] if len(rows) == limit else None
             return {'ok': True, 'count': len(rows),
                     'next_after_date': (last.get('date')
                                         if last else None),
                     'rows': rows, 'ledger': snap['ledger'],
-                    'pf': snap['pf']}
+                    'pf': snap['pf'],
+                    'second_looks': second_looks,
+                    'second_look_count': len(second_looks)}
         except Exception:
             logging.getLogger('uvicorn.error').exception('daily-spread-export failed')
             return {'ok': False, 'error': 'Daily Spread export failed. Check server logs.'}
