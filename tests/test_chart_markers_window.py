@@ -27,6 +27,14 @@ def make_client(tmp_path, monkeypatch):
     cfg.db = 'sqlite:///' + db_path
     cfg.password = 'test-password-12345678'
     cfg.local = True
+    # Web role only, as in test_bars_api.make_client: /api/chart-markers
+    # is a dashboard (web) route, and role 'all' starts the collector+
+    # engine worker fleet against this throwaway sqlite DB, whose write
+    # contention intermittently locks the test's own seed writes
+    # (observed in the local full-suite run 2026-12-29: seed insert ->
+    # OperationalError 'database is locked'). The endpoint logic under
+    # test is identical on the web role.
+    cfg.role = 'web'
     db = Store(cfg.db)
     db.initialize()
     app = create_app(cfg)

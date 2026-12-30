@@ -46,6 +46,14 @@ def make_client(tmp_path, name, monkeypatch, token=None):
     cfg.db = 'sqlite:///' + db_path
     cfg.password = 'test-password-12345678'
     cfg.local = True
+    # Web role only, as in test_bars_api.make_client: the cron-token
+    # guard under test is dashboard (web) middleware, and role 'all'
+    # starts the collector+engine worker fleet against this throwaway
+    # sqlite DB, whose write contention intermittently breaks requests
+    # under full-suite load (observed 2026-12-29 local run:
+    # test_token_set_correct_bearer_passes_guard failed). The guard
+    # logic is identical on the web role.
+    cfg.role = 'web'
     db = Store(cfg.db)
     db.initialize()
     app = create_app(cfg)

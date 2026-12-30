@@ -136,6 +136,14 @@ def make_client(tmp_path, monkeypatch):
     cfg.db = 'sqlite:///' + str(tmp_path / 'ema_a3_api.db')
     cfg.password = 'test-password-12345678'
     cfg.local = True
+    # Web role only, as in test_bars_api.make_client: /api/admin/
+    # ema-a3-state is a dashboard (web) route, and role 'all' starts the
+    # collector+engine worker fleet against this throwaway sqlite DB,
+    # whose write contention intermittently fails the endpoint's store
+    # write under full-suite load (observed 2026-12-29 local run: POST
+    # returned 500 'Store failed'). The endpoint logic under test is
+    # identical on the web role.
+    cfg.role = 'web'
     cfg.cron_token = 'test-cron-token-0123456789abcdef'
     db = Store(cfg.db)
     db.initialize()
