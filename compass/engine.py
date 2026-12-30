@@ -1128,6 +1128,14 @@ class Engine:
         if getattr(self.cfg, 'daily_spread', False):
             from .daily_spread_second_look import scan as daily_spread_second_look_scan
             daily_spread_second_look_summary = self._pre_ict_unit('daily_spread_second_look',now,lambda c: daily_spread_second_look_scan(self.db,c,self.cfg,now))
+        daily_spread_qqq_arm_summary = None
+        if getattr(self.cfg, 'daily_spread', False):
+            from .daily_spread_index_arms import scan_arm as daily_spread_qqq_arm_scan
+            daily_spread_qqq_arm_summary = self._pre_ict_unit('daily_spread_qqq_arm',now,lambda c: daily_spread_qqq_arm_scan(self.db,c,self.cfg,now,'QQQ'))
+        daily_spread_iwm_arm_summary = None
+        if getattr(self.cfg, 'daily_spread', False):
+            from .daily_spread_index_arms import scan_arm as daily_spread_iwm_arm_scan
+            daily_spread_iwm_arm_summary = self._pre_ict_unit('daily_spread_iwm_arm',now,lambda c: daily_spread_iwm_arm_scan(self.db,c,self.cfg,now,'IWM'))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan

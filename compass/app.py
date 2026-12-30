@@ -1463,7 +1463,12 @@ a{color:#888}</style></head><body>
         response also carries the shadow second-look lines
         (daily_spread:second_look: rows, same paging window) in
         'second_looks' — the registered forward measurement beside
-        the book; the day rows and ledger are unchanged."""
+        the book; the day rows and ledger are unchanged. Since
+        2026-12-30 the response also carries the QQQ and IWM shadow
+        arms (registrations frozen 2026-12-30) in 'index_arms':
+        each arm's raw day rows, its own ledger/PF/verdict, and the
+        frozen head-to-head comparison against this book — the arms
+        never write to the parent's rows or ledger."""
         import logging
         from datetime import datetime as _dt
         for name, value in (('since', since), ('until', until),
@@ -1481,6 +1486,7 @@ a{color:#888}</style></head><body>
         try:
             from . import daily_spread
             from . import daily_spread_second_look
+            from . import daily_spread_index_arms
             with db.tx() as c:
                 rows = daily_spread.export_days(
                     db, c, since=since, until=until,
@@ -1490,6 +1496,22 @@ a{color:#888}</style></head><body>
                     daily_spread_second_look.export_second_looks(
                         db, c, since=since, until=until,
                         after_date=after_date, limit=limit)
+                index_arms = {}
+                for _sym in daily_spread_index_arms.SYMBOLS:
+                    _arm_rows = daily_spread_index_arms.export_arm(
+                        db, c, _sym, since=since, until=until,
+                        after_date=after_date, limit=limit)
+                    _today = (_arm_rows[-1].get('date')
+                              if _arm_rows else None)
+                    _snap = daily_spread_index_arms.arm_snapshot(
+                        db, c, _sym, today=_today)
+                    index_arms[_sym] = {
+                        'rows': _arm_rows, 'count': len(_arm_rows),
+                        'ledger': _snap['ledger'], 'pf': _snap['pf'],
+                        'verdict': _snap.get('verdict'),
+                        'head_to_head':
+                            daily_spread_index_arms.head_to_head(
+                                db, c, _sym)}
             last = rows[-1] if len(rows) == limit else None
             return {'ok': True, 'count': len(rows),
                     'next_after_date': (last.get('date')
@@ -1497,7 +1519,8 @@ a{color:#888}</style></head><body>
                     'rows': rows, 'ledger': snap['ledger'],
                     'pf': snap['pf'],
                     'second_looks': second_looks,
-                    'second_look_count': len(second_looks)}
+                    'second_look_count': len(second_looks),
+                    'index_arms': index_arms}
         except Exception:
             logging.getLogger('uvicorn.error').exception('daily-spread-export failed')
             return {'ok': False, 'error': 'Daily Spread export failed. Check server logs.'}
