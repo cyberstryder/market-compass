@@ -369,9 +369,14 @@ def db(tmp_path):
 
 
 def _cfg():
+    # futures_sweep_shadow_alerts=True: these lifecycle tests exercise
+    # the shadow alert queue itself. The production default is OFF
+    # since the 2026-12-29 Discord cleanup (the book is digest-only);
+    # the queue machinery is unchanged when the flag is on.
     return Config(local=True, stocks=('AMD',), watchlist=(),
                   sector_etfs=(), swing_ideas=False,
-                  morning_enabled=False, discovery=False)
+                  morning_enabled=False, discovery=False,
+                  futures_sweep_shadow_alerts=True)
 
 
 def test_tables_registered(db):

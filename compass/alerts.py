@@ -218,6 +218,36 @@ def futures_mirror_silence(db, c, row, now=None):
                       'the trade is still recorded and live-sent trades still push'}
 
 
+# Shadow-publication silence (Discord cleanup, Josh, 2026-12-29:
+# "real-time Discord is for live trades and same-day action items
+# only"). Publications from pure shadow/measurement books that ride
+# the general alert pipeline — the Trend-Day Watcher's option_setup_new
+# cards and the Swing Ideas book's swing_idea_* cards — no longer push
+# to Discord; both books report in the EOD digest instead. Recording
+# is untouched — this decides only whether a Discord job is queued as
+# pending or suppressed, at enqueue and again at send time (backlog
+# belt, same shape as the scanner and futures-mirror gates above).
+# The scanner funnel's own publications (source setup_study) are NOT
+# in this class: the #0dte route stays reserved for them under the
+# scanner-push-silence gate. The Weeklies lifecycle (source smoothers)
+# is NOT in this class either: it is Josh's hand-traded book and stays
+# real-time.
+SHADOW_PUBLICATION_SOURCES = frozenset({'trend_day', 'swing_ideas'})
+SHADOW_PUBLICATION_GATE = 'shadow-publication-silence-v1'
+
+
+def shadow_publication_silence(row, now=None):
+    """Suppression decision for a shadow book's publication alert;
+    None when the alert is outside the class."""
+    if row.get('source') not in SHADOW_PUBLICATION_SOURCES:
+        return None
+    return {'action': 'suppressed', 'gate': SHADOW_PUBLICATION_GATE,
+            'source': row.get('source'), 'at': now,
+            'reason': 'Shadow book publications silenced to the EOD '
+                      'digest (Discord cleanup, 2026-12-29); the '
+                      'record is still written and scored'}
+
+
 def enqueue_routes(db, c, now, cfg=None):
     """Start after the old acknowledged boundary, never replay delivered history."""
     cursor = db.get(c, 'outbox:discord:ingested', db.get(c, 'outbox:discord', 0))
@@ -227,6 +257,8 @@ def enqueue_routes(db, c, now, cfg=None):
         decision=scanner_setup_silence(row, cfg, now, db, c)
         if decision is None:
             decision=futures_mirror_silence(db, c, row, now)
+        if decision is None:
+            decision=shadow_publication_silence(row, now)
         if decision is None:
             decision=alert_ownership.assess(db,c,row,now)
         # Publication categories predate the condensed channels; map the two
@@ -410,6 +442,9 @@ class DeliveryWorker:
         with self.db.tx() as c:
             return scanner_setup_silence(row, self.cfg, now, self.db, c)
 
+    def _shadow_publication_silence(self, row, now):
+        return shadow_publication_silence(row, now)
+
     def _route_pending(self, route):
         with self.db.tx() as c:
             pending=c.execute(select(func.count()).select_from(discord_jobs).where(
@@ -510,6 +545,12 @@ class DeliveryWorker:
         mirror = await asyncio.to_thread(self._futures_mirror_silence, row, now)
         if mirror is not None:
             await asyncio.to_thread(self._mark, row['id'], 'suppressed', mirror)
+            return
+        # Same shadow-publication gate as enqueue_routes, at send time
+        # so jobs queued before the cleanup cannot drain either.
+        shadow = await asyncio.to_thread(self._shadow_publication_silence, row, now)
+        if shadow is not None:
+            await asyncio.to_thread(self._mark, row['id'], 'suppressed', shadow)
             return
         # Skip futures scanner SETUP noise if disabled (Josh: "that's just noise").
         # This only blocks Discord delivery; the alert is still recorded in the DB.
