@@ -326,6 +326,18 @@ predictive_zones_push_outbox=Table('predictive_zones_push_outbox_v1',meta,
     Column('delivery',JSON,nullable=False))
 Index('predictive_zones_push_pending',predictive_zones_push_outbox.c.status,predictive_zones_push_outbox.c.created)
 
+# HH/LL Arm C LIVE card outbox (2026-12-29, Override 3): the
+# book's own narrow queue to the futures Discord channel for its
+# loud LIVE cards — one per ATTEMPTED dispatch (entry, cancel,
+# exit, cleanup; sent or failed) — following the futures_sweep /
+# predictive_zones push-outbox precedent above. Declared here for
+# the same create_all reason.
+hhll_arm_c_push_outbox=Table('hhll_arm_c_push_outbox_v1',meta,
+    Column('id',String(64),primary_key=True),Column('status',String(24),nullable=False),
+    Column('created',Float,nullable=False),Column('payload',JSON,nullable=False),
+    Column('delivery',JSON,nullable=False))
+Index('hhll_arm_c_push_pending',hhll_arm_c_push_outbox.c.status,hhll_arm_c_push_outbox.c.created)
+
 # Futures Sweep OVERNIGHT forward shadow episodes
 # (compass/futures_sweep_overnight.py; 2026-12-16, Josh): the
 # parent book's sweep & reclaim transplanted to a 02:00-02:15 CT

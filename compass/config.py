@@ -399,6 +399,27 @@ class Config:
     # it. OFF = zero sends and zero behavioural change to the
     # shadow book.
     predictive_zones_c2_sends_enabled: bool = field(default_factory=lambda: env("PREDICTIVE_ZONES_C2_SENDS_ENABLED","false")=="true")
+    # HH/LL Arm C (2026-12-29, Josh's Override 3 — see
+    # files/hhll-arm-c-live-spec-2026-12-29.md): the fenced Arm C
+    # book's engine unit (compass/hhll_arm_c_live.py). Default ON:
+    # the machine itself is measurement — it only sends when the
+    # sends flag below is also set.
+    hhll_arm_c_enabled: bool = field(default_factory=lambda: env("HHLL_ARM_C_ENABLED","true")=="true")
+    # HH/LL Arm C LIVE sends (Override 3): Arm C's limit entries,
+    # cancels and exits send to TradersPost when — and only when —
+    # this flag is set. Default OFF, including when the env var is
+    # absent. Independent of TRADERSPOST_SENDS_ENABLED: this book
+    # carries its own gate, and compass/hhll_arm_c_live.py is the
+    # only caller that consults it. OFF = the machine still runs
+    # and every would-be dispatch is recorded as a dry run; zero
+    # sends. Josh WAIVED the guard/cap for this book — the
+    # live_send_state row is reporting only, never a gate.
+    hhll_arm_c_sends_enabled: bool = field(default_factory=lambda: env("HHLL_ARM_C_SENDS_ENABLED","false")=="true")
+    # Arm C's dedicated TradersPost strategy webhook (Override 3):
+    # Arm C posts ONLY to this URL — never the shared route — and
+    # dispatch fails closed when it is unset. The value is a
+    # secret: never logged, never recorded anywhere.
+    traderspost_hhll_arm_c_webhook_url: str = field(default_factory=lambda: env("TRADERSPOST_HHLL_ARM_C_WEBHOOK_URL",""))
     # Futures Sweep OVERNIGHT forward shadow (2026-12-16, Josh;
     # files/futures-sweep-overnight-forward-shadow-registration-
     # 2026-12-16.md): the parent HUD transplanted to a 02:00-02:15

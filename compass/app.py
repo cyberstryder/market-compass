@@ -347,6 +347,14 @@ def create_app(cfg=None):
                 # TRACKING cards keep their ICT-channel path.
                 from .predictive_zones import run_push as run_predictive_zones_push
                 spawn(lambda: run_predictive_zones_push(db,cfg),'run_predictive_zones_push')
+            if getattr(cfg, 'hhll_arm_c_enabled', True):
+                # HH/LL Arm C LIVE sends (2026-12-29 Override 3):
+                # the book itself is an engine pre-ICT unit with
+                # post-commit dispatch (compass/engine.py); only
+                # its loud LIVE-card drainer (futures route) runs
+                # here.
+                from .hhll_arm_c_live import run_push as run_hhll_arm_c_push
+                spawn(lambda: run_hhll_arm_c_push(db,cfg),'run_hhll_arm_c_push')
             if cfg.daily_spread:
                 # Daily Spread paper book (2026-12-13): the book itself
                 # is an engine pre-ICT unit (compass/engine.py); only

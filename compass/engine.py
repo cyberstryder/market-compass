@@ -1172,6 +1172,10 @@ class Engine:
         if getattr(self.cfg, 'mym_tom', True):
             from .mym_tom import scan as mym_tom_scan
             tom_summary = self._pre_ict_unit('mym_tom',now,lambda c: mym_tom_scan(self.db,c,self.cfg,now))
+        hhll_arm_c_summary = None
+        if getattr(self.cfg, 'hhll_arm_c_enabled', True):
+            from .hhll_arm_c_live import scan as hhll_arm_c_scan
+            hhll_arm_c_summary = self._pre_ict_unit('hhll_arm_c',now,lambda c: hhll_arm_c_scan(self.db,c,self.cfg,now))
         return {'magnet_summary': magnet_summary,
                 'tape_summary': tape_summary,
                 'pulse_summary': pulse_summary,
@@ -1186,7 +1190,8 @@ class Engine:
                 'fsweep_summary': fsweep_summary,
                 'fsweep_on_summary': fsweep_on_summary,
                 'sodte_summary': sodte_summary,
-                'tom_summary': tom_summary}
+                'tom_summary': tom_summary,
+                'hhll_arm_c_summary': hhll_arm_c_summary}
 
     def _levels_pass(self,now):
         """Per-symbol levels/entry pass, isolated per symbol.
@@ -1449,6 +1454,7 @@ class Engine:
         fsweep_on_summary = _summaries.get('fsweep_on_summary')
         sodte_summary = _summaries.get('sodte_summary')
         tom_summary = _summaries.get('tom_summary')
+        hhll_arm_c_summary = _summaries.get('hhll_arm_c_summary')
         # VIX data feed: keep the regime keys fresh before the gating block
         # below reads them. 2026-10-23: moved out of the ICT transaction
         # into its own short one — fetch_vix is a 20s vendor HTTP call and
@@ -1592,6 +1598,17 @@ class Engine:
         except Exception:
             logging.getLogger('uvicorn.error').exception(
                 'Predictive Zones C2 live-send dispatch failed')
+        # HH/LL Arm C live sends (2026-12-29 Override 3): the book's
+        # own outbox, dispatched under its own gate
+        # (HHLL_ARM_C_SENDS_ENABLED) to its dedicated TradersPost
+        # strategy only — inert and read-free while the flag is off.
+        # Same post-commit rule as above.
+        try:
+            from . import hhll_arm_c_live as _hhll_arm_c_live
+            _hhll_arm_c_live.dispatch_live_sends(self.cfg, self.db)
+        except Exception:
+            logging.getLogger('uvicorn.error').exception(
+                'HH/LL Arm C live-send dispatch failed')
         if magnet_summary and magnet_summary.get('ran'):
             self.db.health('apex_magnet','running','%d symbols in radius, %d excluded' % (
                 magnet_summary['symbols'], sum(magnet_summary['excluded'].values())))
@@ -1629,6 +1646,9 @@ class Engine:
             self.db.health('mym_tom','running','%d bars fed, %d open episodes' % (
                 tom_summary['fed'], tom_summary['open_episodes']),
                 first_session=tom_summary.get('first_session'))
+        if hhll_arm_c_summary and hhll_arm_c_summary.get('ran'):
+            self.db.health('hhll_arm_c','running','%d bars fed, %d events, %d sends queued' % (
+                hhll_arm_c_summary['fed'], hhll_arm_c_summary['events'], hhll_arm_c_summary['queued']))
         for _ict_name in ('session_liquidity','htf_levels','turtle_soup','smt_divergence',
                           'aoi_zones','aoi_fade','tier_a_b',
                           'golden_zone','bos_fvg','bos_gz_vwap',

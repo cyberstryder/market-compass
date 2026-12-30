@@ -406,6 +406,35 @@ def _futures_sweep(db, c, now=None):
     return _section("futures_sweep", "Futures Sweep shadow", lines)
 
 
+def _hhll_arm_c_live(db, c, now=None):
+    """HH/LL Arm C LIVE book (Override 3, 2026-12-29): the fenced
+    Arm C book sending to its dedicated TradersPost strategy under
+    HHLL_ARM_C_SENDS_ENABLED (guard/cap waived by Josh). Its OWN
+    section, sourced solely from the book's reporting-only state
+    row (hhll_arm_c:live_send_state) and rendered as a single
+    standing line — never merged into the bundled futures paper
+    section. Before the book has any reporting state, the clean
+    empty state, like every other digest section on a no-data
+    day."""
+    lines = []
+    try:
+        st = db.get(c, "hhll_arm_c:live_send_state")
+    except Exception:
+        st = None
+    if not isinstance(st, dict) or not st:
+        return _section("hhll_arm_c_live", "HH/LL Arm C live (modeled)",
+                        lines)
+    date, _start = _bounds(now if now is not None else time.time())
+    by_date = st.get('sends_by_date') or {}
+    lines.append("HH/LL Arm C live (modeled): %d sends today · %d sent "
+                 "to date · %d closed · modeled cum %s — modeled, "
+                 "not broker fills"
+                 % (by_date.get(date, 0), st.get('sent_count') or 0,
+                    st.get('closed_count') or 0,
+                    _money(st.get('cum_pnl') or 0)))
+    return _section("hhll_arm_c_live", "HH/LL Arm C live (modeled)", lines)
+
+
 def _ice_shadow(db, c, start):
     """ICE shadow scorecard: forward-scored evidence for ICE base +
     Max6+RSI. The frozen study's VIABLE verdicts were WITHDRAWN
@@ -458,6 +487,7 @@ def assemble(db, c, now):
             _smoothers(db, c, start),
             _futures(db, c, start, now),
             _futures_sweep(db, c, now),
+            _hhll_arm_c_live(db, c, now),
             _ice_shadow(db, c, start),
             _flow_pulse(db, c, start),
             _spy_0dte(db, c, start, date),

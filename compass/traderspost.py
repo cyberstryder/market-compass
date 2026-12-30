@@ -192,6 +192,26 @@ def close_key(ref):
     return 'close:' + str(ref)
 
 
+def cancel_key(ref):
+    """Deterministic idempotency key for a cancel signal."""
+    return 'cancel:' + str(ref)
+
+
+def build_cancel_payload(symbol):
+    """Cancel-all-open-orders payload for a symbol.
+
+    TradersPost signal reference: action 'cancel' cancels every
+    open order for the ticker in the strategy the webhook belongs
+    to. Used by books whose resting orders are managed by
+    cancel-then-replace (TradersPost has no modify/replace on the
+    webhook route)."""
+    return {
+        'ticker': map_symbol(symbol),
+        'action': 'cancel',
+        'strategy': 'compass-cancel',
+    }
+
+
 def _round_to_tick(value, tick):
     """Round a point distance to the symbol's tick grid.
 
@@ -328,6 +348,50 @@ def build_payload(cfg, trade):
             'orderType': 'market',
             'timeInForce': 'day',
         }
+
+    # Limit-order entries (2026-12-29, HH/LL Arm C Override 3):
+    # a resting limit entry at the modeled entry price with
+    # ABSOLUTE stop/target brackets from the same bar-close levels.
+    # Keyed on the explicit limit_order flag (or order_type
+    # 'limit'), which NO existing caller sets — every pre-existing
+    # trade keeps the market payload below byte-for-byte. Unlike
+    # the market path there is no trailer substitution: a limit
+    # entry without a real target is meaningless, and missing or
+    # wrong-sided levels fail closed.
+    if trade.get('limit_order') or trade.get('order_type') == 'limit':
+        if not all([entry, stop, target]):
+            return None
+        if not qty or qty < 1:
+            return None
+        if side == 'long':
+            if not (stop < entry < target):
+                return None
+        else:  # short
+            if not (target < entry < stop):
+                return None
+        payload = {
+            'ticker': ticker,
+            'action': action,
+            'quantity': qty,
+            'limitPrice': entry,
+            'stopLoss': {
+                'type': 'stop',
+                'stopPrice': stop,
+            },
+            'takeProfit': {
+                'limitPrice': target,
+            },
+            'strategy': trade.get('detector', 'compass'),
+            'orderType': 'limit',
+            'timeInForce': 'day',
+        }
+        # The trade's own extras (audit correlation: root, leg
+        # origin, bar identity) ride in the payload; send_signal
+        # merges the signal_id alongside them at send time.
+        extras = trade.get('extras')
+        if isinstance(extras, dict) and extras:
+            payload['extras'] = dict(extras)
+        return payload
 
     if not all([entry, stop]):
         return None
@@ -518,7 +582,7 @@ def _finish_claim(db, key, **fields):
         pass
 
 
-def _post_all(cfg, db, payload, signal_key):
+def _post_all(cfg, db, payload, signal_key, webhook_url=None):
     """POST payload to every configured webhook and audit per-firm.
 
     Returns (ok_any, summary, results). ok_any preserves the
@@ -528,8 +592,14 @@ def _post_all(cfg, db, payload, signal_key):
     separately and a split result is audited as 'partial', so one
     firm's failure is always visible (audit #4: the old `ok = any(...)`
     roll-up hid it entirely).
+
+    `webhook_url` (2026-12-29, HH/LL Arm C Override 3): a
+    book-dedicated webhook override — when given, the payload posts
+    ONLY to that single URL (the book's own TradersPost strategy),
+    never to the shared routes. Default None = the shared webhooks,
+    unchanged for every existing caller.
     """
-    urls = _webhook_urls(cfg)
+    urls = [webhook_url] if webhook_url else _webhook_urls(cfg)
     data = json.dumps(payload).encode('utf-8')
     results = []
     for i, webhook_url in enumerate(urls):
@@ -585,7 +655,8 @@ def _post_all(cfg, db, payload, signal_key):
     return ok_any, summary, results
 
 
-def send_close_signal(cfg, db, symbol, ref=None, gate=None):
+def send_close_signal(cfg, db, symbol, ref=None, gate=None,
+                      quantity=None, webhook_url=None):
     """Send a flatten/close signal to TradersPost for a symbol.
 
     Called at 15:45 CT session flatten (and by the fail-closed stop
@@ -600,6 +671,12 @@ def send_close_signal(cfg, db, symbol, ref=None, gate=None):
     `gate` is the book-scoped transmission-gate override documented
     on send_signal (2026-12-16): None = the master gate, unchanged
     for every existing caller.
+
+    `quantity` (2026-12-29, HH/LL Arm C Override 3): when given,
+    the exit payload carries an explicit quantity key, scoping the
+    exit to that many contracts; default None = no quantity key,
+    byte-identical to the legacy payload. `webhook_url` is the
+    book-dedicated override documented on _post_all.
     """
     if gate is None:
         if not sends_master_enabled(cfg):
@@ -610,7 +687,7 @@ def send_close_signal(cfg, db, symbol, ref=None, gate=None):
     elif not gate:
         return (False, SENDS_GATE_MESSAGE)
 
-    if not _webhook_urls(cfg):
+    if not webhook_url and not _webhook_urls(cfg):
         return (False, 'TRADERSPOST_WEBHOOK_URL not set')
 
     ticker = map_symbol(symbol)
@@ -627,6 +704,8 @@ def send_close_signal(cfg, db, symbol, ref=None, gate=None):
         # their docs) — scoping is by webhook URL, same as the entries.
         'cancel': True,
     }
+    if quantity is not None:
+        payload['quantity'] = quantity
 
     key = None
     if ref:
@@ -644,7 +723,8 @@ def send_close_signal(cfg, db, symbol, ref=None, gate=None):
                     'Duplicate suppressed: %s already attempted (%s)'
                     % (key, prior.get('detail', 'no detail recorded')))
 
-    ok, summary, results = _post_all(cfg, db, payload, key)
+    ok, summary, results = _post_all(cfg, db, payload, key,
+                                     webhook_url=webhook_url)
     if key:
         _finish_claim(db, key,
                       status='sent' if ok else 'failed', ok=ok,
@@ -656,7 +736,72 @@ def send_close_signal(cfg, db, symbol, ref=None, gate=None):
     return (False, 'Flatten failed for %s: %s' % (ticker, summary))
 
 
-def send_signal(cfg, db, trade, gate=None):
+def send_cancel_signal(cfg, db, symbol, ref=None, gate=None,
+                       webhook_url=None):
+    """Send a cancel-all-open-orders signal to TradersPost.
+
+    Added 2026-12-29 for the HH/LL Arm C book (Override 3), whose
+    resting limit entries are managed cancel-then-replace
+    (TradersPost has no modify/replace on the webhook route) and
+    cancelled outright when a pending is voided. Cancels every open
+    order for the ticker in the strategy the webhook belongs to.
+    Returns (success, message).
+
+    `ref` is the cancel's stable identity. When given, the cancel
+    is claimed send-once BEFORE posting under cancel_key(ref); a
+    repeat call with the same ref never posts twice. Without ref
+    the cancel posts unclaimed.
+
+    `gate` and `webhook_url` follow the same contract as
+    send_close_signal: gate None = the master gate; a book's own
+    boolean replaces both master checks; webhook_url posts only to
+    that dedicated URL.
+    """
+    if gate is None:
+        if not sends_master_enabled(cfg):
+            return (False, SENDS_GATE_MESSAGE)
+
+        if not is_enabled(cfg):
+            return (False, 'TradersPost disabled')
+    elif not gate:
+        return (False, SENDS_GATE_MESSAGE)
+
+    if not webhook_url and not _webhook_urls(cfg):
+        return (False, 'TRADERSPOST_WEBHOOK_URL not set')
+
+    payload = build_cancel_payload(symbol)
+    ticker = payload['ticker']
+
+    key = None
+    if ref:
+        key = cancel_key(ref)
+        # Correlation id in the documented "extras" field (execution
+        # ignores it; it is visible on the TradersPost signals page).
+        payload['extras'] = {'signal_id': key}
+        prior = _claim_send(db, key, {
+            'kind': 'cancel', 'status': 'attempting', 'at': time.time(),
+            'ticker': ticker, 'action': 'cancel'})
+        if prior is False:
+            return (False, 'Send-once claim could not be recorded; not sending')
+        if prior is not None:
+            return (bool(prior.get('ok')),
+                    'Duplicate suppressed: %s already attempted (%s)'
+                    % (key, prior.get('detail', 'no detail recorded')))
+
+    ok, summary, results = _post_all(cfg, db, payload, key,
+                                     webhook_url=webhook_url)
+    if key:
+        _finish_claim(db, key,
+                      status='sent' if ok else 'failed', ok=ok,
+                      partial=bool(ok and not all(r['ok'] for r in results)),
+                      firms={r['firm']: r['ok'] for r in results},
+                      detail=summary[:300], responded_at=time.time())
+    if ok:
+        return (True, 'Cancel sent for %s: %s' % (ticker, summary))
+    return (False, 'Cancel failed for %s: %s' % (ticker, summary))
+
+
+def send_signal(cfg, db, trade, gate=None, webhook_url=None):
     """Send a trade signal to TradersPost webhook.
 
     Returns (success, message). Logs to db.health for audit.
@@ -677,6 +822,11 @@ def send_signal(cfg, db, trade, gate=None):
     claim or network call; True replaces BOTH master checks — the
     caller's flag is the gate — while the webhook-presence, payload
     validity, and send-once claim checks below apply unchanged.
+
+    `webhook_url` (2026-12-29, HH/LL Arm C Override 3): the
+    book-dedicated override documented on _post_all — when given it
+    also satisfies the webhook-presence check, so a book with its
+    own strategy URL never needs the shared route configured.
     """
     if gate is None:
         if not sends_master_enabled(cfg):
@@ -687,7 +837,7 @@ def send_signal(cfg, db, trade, gate=None):
     elif not gate:
         return (False, SENDS_GATE_MESSAGE)
 
-    if not _webhook_urls(cfg):
+    if not webhook_url and not _webhook_urls(cfg):
         return (False, 'TRADERSPOST_WEBHOOK_URL not set')
 
     payload = build_payload(cfg, trade)
@@ -695,7 +845,13 @@ def send_signal(cfg, db, trade, gate=None):
         return (False, 'Invalid trade (detector/side/prices)')
 
     key = signal_key_for_trade(trade)
-    payload['extras'] = {'signal_id': key}
+    # A trade's own extras (audit correlation carried by the limit
+    # branch) merge WITH the signal_id instead of being replaced by
+    # it. Existing trades carry no extras, so their payloads are
+    # byte-identical to before.
+    extras = dict(trade.get('extras') or {})
+    extras['signal_id'] = key
+    payload['extras'] = extras
     # Bracket provenance (2026-10-26): record the form and the exact
     # bracket values being sent on the claim BEFORE posting, so the
     # Tier-1 re-fit can compare the sent geometry against the fill
@@ -715,7 +871,8 @@ def send_signal(cfg, db, trade, gate=None):
                 % (key, prior.get('detail', 'no detail recorded')))
 
     sent_at = time.time()
-    ok, summary, results = _post_all(cfg, db, payload, key)
+    ok, summary, results = _post_all(cfg, db, payload, key,
+                                     webhook_url=webhook_url)
     response_ids = {r['firm']: r.get('response_id')
                     for r in results if r.get('response_id')}
     tp_response_id = next(
