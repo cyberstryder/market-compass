@@ -636,6 +636,76 @@ def _plan_post_lines(plan, recap, selected_at):
     return lines
 
 
+def _arm_plan_post_lines(plan, sym, selected_at):
+    """A QQQ/IWM shadow arm's selection post (Josh, 2026-12-31 —
+    "I'd like the alerts for QQQ and IWM to go as well"): the
+    parent's plan post mirrored on the arm's own levels — same
+    boxes, same order, the arm's own width and TP — under the
+    arm's own name in the header, the chart line and the closer,
+    so it can never be read as the SPY parent post or as the
+    other arm. Queued by the arm into this book's own outbox and
+    delivered (or held) by the same DAILY_SPREAD_PUSH_ENABLED
+    gate as the parent's post; no XSP twin (an SPY-only line)."""
+    live_from = int(_ct(selected_at).strftime("%H%M"))
+    side = plan["side"]
+    put = side == "put"
+    flip = plan["flip"]
+    magnet = plan.get("magnet")
+    debit = plan.get("debit")
+    gex = plan.get("total_gex")
+    gamma_txt = ("full negative gamma" if (gex or 0) < 0
+                 else "positive gamma")
+    if magnet:
+        target_txt = "$%g score-%g magnet target" % (
+            magnet["price"], magnet["score"])
+    else:
+        target_txt = "no score magnet on the trade side"
+    lines = [
+        "%s %s %s SPREAD — PENDING TRIGGER (SHADOW ARM)" % (
+            "🔴" if put else "🟢", sym,
+            "BEAR PUT" if put else "BULL CALL"),
+        "",
+        "Type these into the Daily Spread Plan script "
+        "(%s 5-min chart):" % sym,
+        "Direction: %s" % ("Bear Put Spread" if put
+                           else "Bull Call Spread"),
+        "Gamma Flip ($): %s" % _px(flip),
+        # The script reads 0 as "no magnet line" — the honest box
+        # value when the day has no magnet on the trade side.
+        "Magnet Target ($): %g" % (magnet["price"] if magnet else 0),
+        "Trigger Level ($): %g" % plan["trigger"],
+        "Long Strike: %g" % plan["long"],
+        "Short Strike: %g" % plan["short"],
+        "Spread Width ($): %g" % plan["width"],
+        "Contracts: %d" % QTY,
+        "Est. Debit ($): %s" % ("%.2f" % debit if debit else "—"),
+        "Plan Live From (CT, HHMM): %d" % live_from,
+        "TP Spread Value ($): %.2f" % plan["tp"],
+        "Stop (x Debit): %g" % STOP_FRAC,
+        "",
+    ]
+    if put:
+        lines.append(
+            "Trigger: 5-min close below $%g holding. Invalidation: "
+            "reclaim/hold above $%s (the flip)."
+            % (plan["trigger"], _px(flip)))
+        why_txt = "%s below flip, %s" % (gamma_txt, target_txt)
+    else:
+        lines.append(
+            "Trigger: 5-min close above $%g holding. Invalidation: "
+            "lose/hold below $%s (the flip)."
+            % (plan["trigger"], _px(flip)))
+        why_txt = "%s above flip, %s" % (gamma_txt, target_txt)
+    lines.append("Why: %s." % why_txt)
+    lines.append("Shadow arm — paper trade, research only.")
+    lines.append("")
+    lines.extend(_pine_v2_lines(
+        "Bear Put Spread" if put else "Bull Call Spread", flip,
+        magnet["price"] if magnet else 0, plan["trigger"],
+        selected_at))
+    return lines
+
+
 def _fill_post_lines(payload):
     """The fill post in the selection post's plain style (Josh,
     2026-12-15): the booked debit leads, because it — not the
@@ -713,6 +783,39 @@ def format_message(payload):
         else:
             lines = _plan_post_lines(
                 plan, recap, payload.get("at") or time.time())
+        content = "\n".join(lines)
+    elif ptype == "arm_morning":
+        # A QQQ/IWM shadow arm's morning post, rendered here
+        # because this book's drainer (run_push) is the arms' only
+        # delivery path — the same outbox, the same
+        # DAILY_SPREAD_PUSH_ENABLED gate as the parent's post.
+        sym = payload.get("arm") or "?"
+        plan = payload.get("plan")
+        head = _ct_hhmm(payload.get("at") or time.time())
+        if plan is None:
+            reason = payload.get("no_trade_reason")
+            why = {"dead_zone": "spot $%s inside the flip dead zone "
+                                "(flip $%s ±0.15%%)"
+                                % (_px(payload.get("spot")),
+                                   _px(payload.get("flip"))),
+                   "selection_window_missed": "selection window "
+                                "missed (no selection by 11:00 CT)",
+                   "bad_levels": "GEX snapshot carried no usable "
+                                "spot/flip",
+                   "no_grid": "no second listed strike on the "
+                                "trade side (the spread cannot be "
+                                "built on today's grid)"}.get(
+                                    reason, reason or "no plan")
+            lines = ["%s — DAILY SPREAD (PAPER) — %s SHADOW ARM — "
+                     "No trade today: %s. Paper trade — research "
+                     "only." % (head, sym, why),
+                     ""]
+            lines.extend(_pine_v2_lines(
+                "No Trade", payload.get("flip"), 0, 0,
+                payload.get("at") or time.time()))
+        else:
+            lines = _arm_plan_post_lines(
+                plan, sym, payload.get("at") or time.time())
         content = "\n".join(lines)
     elif ptype == "fill":
         content = "\n".join(_fill_post_lines(payload))

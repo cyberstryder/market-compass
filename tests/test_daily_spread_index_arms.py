@@ -7,9 +7,14 @@ grid width to 0.41% of spot, ties to the smaller); TP at 75% of
 the arm's own width — and the hard contract: the parent book's
 records, ledger, status, last-day line and posts are byte-
 identical with the arms running. Shadow only; the arms never book
-into the parent.
+into the parent. (2026-12-31: each arm also queues a morning
+plan post into the parent's own outbox — the parent's channel
+and delivery gate; the parent's rows are untouched, pinned
+below.)
 """
+import asyncio
 import copy
+import inspect
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -119,12 +124,22 @@ def arm_ledger(db, sym):
     return get(db, "daily_spread:%s_arm:ledger" % sym.lower())
 
 
-def parent_snapshot(db):
+def outbox_rows(db):
     from sqlalchemy import select
     from compass.store import daily_spread_push_outbox as outbox
     with db.tx() as c:
-        rows = [dict(r) for r in c.execute(
-            select(outbox)).mappings()]
+        return [dict(r) for r in c.execute(
+            select(outbox).order_by(outbox.c.created)).mappings()]
+
+
+def parent_snapshot(db):
+    # The parent's OWN outbox rows only: since 2026-12-31 an arm's
+    # morning post is the arm's own row in the shared outbox (the
+    # parent's channel) and is asserted in the post tests below —
+    # the pin here is that the arms never add, drop or alter a
+    # PARENT row.
+    rows = [r for r in outbox_rows(db)
+            if (r["payload"] or {}).get("type") != "arm_morning"]
     return {"day": copy.deepcopy(get(db, "daily_spread:day:" + EXPIRY)),
             "ledger": copy.deepcopy(get(db, "daily_spread:ledger")),
             "status": copy.deepcopy(get(db, "daily_spread:status")),
@@ -459,3 +474,251 @@ def test_export_endpoint_serves_index_arms(tmp_path, monkeypatch):
     assert body["index_arms"]["QQQ"]["head_to_head"]["matched_days"] \
         == 0
     db2.engine.dispose()
+
+
+# ------------------------------------------------------ morning posts --
+
+def seed_apex_arm(db, sym, now, levels):
+    with db.tx() as c:
+        db.put(c, "apex:" + sym, {"levels": levels, "received": now,
+                                  "source_ts": now})
+
+
+def arm_post(db, sym):
+    rows = [r for r in outbox_rows(db)
+            if (r["payload"] or {}).get("type") == "arm_morning"
+            and r["payload"].get("arm") == sym]
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_qqq_morning_post_pinned(db, cfg):
+    """The QQQ plan post, line for line: the parent's boxes on the
+    arm's own levels, under the arm's own name (today's live shape
+    — put, magnet 660 score 95)."""
+    seed_gex(db, "QQQ", SEL, spot=666.5, flip=673.63, total=-9.2e8)
+    seed_chain(db, "QQQ", 640, 690)
+    seed_apex_arm(db, "QQQ", SEL,
+                  [{"kind": "apex", "price": 660, "score": 95}])
+    seed_bars(db, "QQQ", [(0, 120, 666.5)])
+    scan_arm(db, cfg, SEL, "QQQ")
+    row = arm_post(db, "QQQ")
+    assert row["status"] == "pending"
+    msg = ds.format_message(row["payload"])["content"]
+    assert msg == "\n".join([
+        "🔴 QQQ BEAR PUT SPREAD — PENDING TRIGGER (SHADOW ARM)",
+        "",
+        "Type these into the Daily Spread Plan script "
+        "(QQQ 5-min chart):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 673.63",
+        "Magnet Target ($): 660",
+        "Trigger Level ($): 666",
+        "Long Strike: 666",
+        "Short Strike: 663",
+        "Spread Width ($): 3",
+        "Contracts: 2",
+        "Est. Debit ($): —",
+        "Plan Live From (CT, HHMM): 935",
+        "TP Spread Value ($): 2.25",
+        "Stop (x Debit): 0.5",
+        "",
+        "Trigger: 5-min close below $666 holding. Invalidation: "
+        "reclaim/hold above $673.63 (the flip).",
+        "Why: full negative gamma below flip, "
+        "$660 score-95 magnet target.",
+        "Shadow arm — paper trade, research only.",
+        "",
+        "Pine v2 inputs (top to bottom):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 673.63",
+        "Magnet Target ($): 660.00",
+        "Trigger Level ($): 666.00",
+        "Plan Live From (CT, HHMM): 935",
+    ])
+
+
+def test_iwm_morning_post_pinned(db, cfg):
+    """The IWM plan post: 1-wide, TP $0.75, no magnet on the trade
+    side — the honest 0 in the magnet boxes."""
+    seed_gex(db, "IWM", SEL, spot=261.7, flip=269.41, total=-3.7e8)
+    seed_chain(db, "IWM", 240, 280)
+    seed_bars(db, "IWM", [(0, 120, 261.7)])
+    scan_arm(db, cfg, SEL, "IWM")
+    msg = ds.format_message(arm_post(db, "IWM")["payload"])["content"]
+    assert msg == "\n".join([
+        "🔴 IWM BEAR PUT SPREAD — PENDING TRIGGER (SHADOW ARM)",
+        "",
+        "Type these into the Daily Spread Plan script "
+        "(IWM 5-min chart):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 269.41",
+        "Magnet Target ($): 0",
+        "Trigger Level ($): 261",
+        "Long Strike: 261",
+        "Short Strike: 260",
+        "Spread Width ($): 1",
+        "Contracts: 2",
+        "Est. Debit ($): —",
+        "Plan Live From (CT, HHMM): 935",
+        "TP Spread Value ($): 0.75",
+        "Stop (x Debit): 0.5",
+        "",
+        "Trigger: 5-min close below $261 holding. Invalidation: "
+        "reclaim/hold above $269.41 (the flip).",
+        "Why: full negative gamma below flip, "
+        "no score magnet on the trade side.",
+        "Shadow arm — paper trade, research only.",
+        "",
+        "Pine v2 inputs (top to bottom):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 269.41",
+        "Magnet Target ($): 0.00",
+        "Trigger Level ($): 261.00",
+        "Plan Live From (CT, HHMM): 935",
+    ])
+
+
+def test_arm_call_post_wording(db, cfg):
+    """The call side mirrors: green header, Bull Call wording, the
+    above/below sentences flipped."""
+    seed_gex(db, "QQQ", SEL, spot=680.0, flip=673.63, total=9.2e8)
+    seed_chain(db, "QQQ", 640, 690)
+    seed_bars(db, "QQQ", [(0, 120, 680.0)])
+    scan_arm(db, cfg, SEL, "QQQ")
+    rec = arm_rec(db, "QQQ")
+    assert rec["side"] == "call"
+    lines = ds.format_message(
+        arm_post(db, "QQQ")["payload"])["content"].split("\n")
+    assert lines[0] == ("🟢 QQQ BULL CALL SPREAD — PENDING TRIGGER "
+                        "(SHADOW ARM)")
+    assert "Direction: Bull Call Spread" in lines
+    assert ("Trigger: 5-min close above $%g holding. Invalidation: "
+            "lose/hold below $673.63 (the flip)."
+            % rec["trigger"]) in lines
+    assert ("Why: positive gamma above flip, "
+            "no score magnet on the trade side.") in lines
+
+
+def test_arm_no_trade_post_pinned(db, cfg):
+    """A dead-zone arm morning still posts — the parent's no-plan
+    style under the arm's name, the v2 block reading No Trade."""
+    seed_gex(db, "IWM", SEL, spot=269.1, flip=269.41, total=-3.7e8)
+    seed_chain(db, "IWM", 240, 280)
+    scan_arm(db, cfg, SEL, "IWM")
+    msg = ds.format_message(arm_post(db, "IWM")["payload"])["content"]
+    assert msg == "\n".join([
+        "09:35 CT — DAILY SPREAD (PAPER) — IWM SHADOW ARM — "
+        "No trade today: spot $269.10 inside the flip dead zone "
+        "(flip $269.41 ±0.15%). Paper trade — research only.",
+        "",
+        "Pine v2 inputs (top to bottom):",
+        "Direction: No Trade",
+        "Gamma Flip ($): 269.41",
+        "Magnet Target ($): 0.00",
+        "Trigger Level ($): 0.00",
+        "Plan Live From (CT, HHMM): 935",
+    ])
+    # The other arm's no-trade post carries its own name.
+    seed_gex(db, "QQQ", SEL, spot=673.0, flip=673.63, total=-9.2e8)
+    seed_chain(db, "QQQ", 640, 690)
+    scan_arm(db, cfg, SEL, "QQQ")
+    msg = ds.format_message(arm_post(db, "QQQ")["payload"])["content"]
+    assert "QQQ SHADOW ARM — No trade today" in msg
+    assert "IWM" not in msg
+
+
+def test_arm_posts_use_the_parents_channel(db, cfg):
+    """Both arm posts queue into the SAME outbox the parent's
+    drainer delivers — one row per arm, pending — and the
+    parent's own morning row and its rendering are byte-identical
+    with the arms running beside it."""
+    with db.tx() as c:
+        db.put(c, "tmgex:SPY", {
+            "spot": 710.5, "flip_src": 710.98, "total_gex": 4.8e9,
+            "bias": "long_gamma", "received": SEL, "source_ts": SEL})
+    seed_chain(db, "SPY", 690, 720)
+    scan_ds(db, cfg, SEL)
+    before = [r for r in outbox_rows(db)
+              if r["payload"]["type"] == "morning"]
+    assert len(before) == 1
+    rendered_before = ds.format_message(
+        before[0]["payload"])["content"]
+    qqq_morning(db, cfg)
+    seed_gex(db, "IWM", SEL, spot=261.7, flip=269.41, total=-3.7e8)
+    seed_chain(db, "IWM", 240, 280)
+    scan_arm(db, cfg, SEL, "IWM")
+    rows = outbox_rows(db)
+    arm_rows = [r for r in rows
+                if r["payload"]["type"] == "arm_morning"]
+    assert sorted(r["payload"]["arm"] for r in arm_rows) == \
+        ["IWM", "QQQ"]
+    assert all(r["status"] == "pending" for r in rows)
+    after = [r for r in rows if r["payload"]["type"] == "morning"]
+    assert after == before
+    assert ds.format_message(after[0]["payload"])["content"] == \
+        rendered_before
+
+
+def _run_drainer(db, cfg, seconds):
+    async def _go():
+        task = asyncio.ensure_future(ds.run_push(db, cfg))
+        await asyncio.sleep(seconds)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    asyncio.run(_go())
+
+
+# The drainer gate itself (DAILY_SPREAD_PUSH_ENABLED, default off)
+# lands with the discord-cleanup merge; on that tree this test
+# runs in full. Pre-merge, the guarantee this change owns is the
+# shared outbox above — the arms add no second channel the gate
+# could miss.
+_GATE_LANDED = "daily_spread_push_enabled" in inspect.getsource(
+    ds.run_push)
+
+
+@pytest.mark.skipif(
+    not _GATE_LANDED,
+    reason="DAILY_SPREAD_PUSH_ENABLED gate lands with the "
+           "discord-cleanup merge (deploy 2026-12-31 15:50 CT)")
+def test_arm_post_held_by_the_push_gate(db, cfg, monkeypatch):
+    """Flag off: the arm's queued post is NOT delivered (it stays
+    pending in the shared outbox). Flag on: the same row delivers
+    through the parent's drainer."""
+    qqq_morning(db, cfg)
+    posts = []
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {}
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, **kw):
+            posts.append(kw)
+            return _Resp()
+
+    monkeypatch.setattr(ds.httpx, "Client", _Client)
+    cfg.daily_spread_push_enabled = False
+    _run_drainer(db, cfg, 0.5)
+    assert posts == []
+    assert arm_post(db, "QQQ")["status"] == "pending"
+    cfg.daily_spread_push_enabled = True
+    _run_drainer(db, cfg, 1.0)
+    assert len(posts) == 1
+    assert "QQQ BEAR PUT SPREAD" in posts[0]["json"]["content"]
+    assert arm_post(db, "QQQ")["status"] == "delivered"

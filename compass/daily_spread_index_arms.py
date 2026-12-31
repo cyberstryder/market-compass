@@ -22,14 +22,23 @@ the spread WIDTH matched to the parent's by percentage of spot:
     invalidation and the 14:55 CT hard exit are the parent's,
     unchanged. Size 2 contracts. No debit cap, as in the parent.
 
-SHADOW ONLY — logging and paper scoring. These arms never trade,
-never post, and never touch the parent book: each arm writes only
+SHADOW ONLY — logging and paper scoring. These arms never trade
+and never touch the parent book's records: each arm writes only
 its own state rows (daily_spread:qqq_arm:* / daily_spread:iwm_arm:*)
 and its own ledger, reads the parent's ledger read-only for the
 head-to-head comparison, and queues behind the parent's existing
 daily_spread flag. A pass on an arm's frozen verdict (>= 40 traded
 days AND >= 8 weeks, net > 0, PF >= 1.20, both halves positive;
 early flag -$1,500) is a proposal to Josh, nothing more.
+
+POSTS (Josh, 2026-12-31 — "I'd like the alerts for QQQ and IWM
+to go as well"): at selection each arm queues ONE morning plan
+post into the parent's own push outbox, rendered by the parent's
+format_message under the arm's own name. Same channel, same
+DAILY_SPREAD_PUSH_ENABLED delivery gate as the parent's post —
+the arms add no channel, no flag and no send path of their own,
+and the post changes nothing about selection, booking or
+scoring.
 
 Reuse, stated plainly (the registrations name this divergence
 risk): the parent's PURE limbs are reused unmodified — decide(),
@@ -292,6 +301,29 @@ def _try_selection(db, c, cfg, now, today, sym):
     rec["bars_after"] = now
     _request_chain_refresh(db, c, sym, now, now + 3600)
     return rec, True
+
+
+def _arm_plan_payload(rec):
+    """The arm's morning-post payload, mirroring the parent's
+    _plan_payload field for field where the plan carries it (the
+    arm's width and TP ride along — they vary by arm where the
+    parent's are constants). The parent's format_message renders
+    the 'arm_morning' type; delivery is the parent's drainer
+    under the same gate as the parent's own post."""
+    return {"type": "arm_morning", "arm": rec["arm"],
+            "date": rec["date"], "at": rec["selected_at"],
+            "plan": None if rec["status"] == "no_trade" else {
+                "side": rec["side"], "long": rec["long_strike"],
+                "short": rec["short_strike"],
+                "width": rec["width"], "tp": rec["tp_value"],
+                "debit": rec.get("debit_est"),
+                "trigger": rec["trigger"], "flip": rec["flip"],
+                "spot": rec["spot"],
+                "total_gex": rec.get("total_gex"),
+                "magnet": rec.get("magnet")},
+            "no_trade_reason": rec.get("reason")
+            if rec["status"] == "no_trade" else None,
+            "spot": rec.get("spot"), "flip": rec.get("flip")}
 
 
 # ------------------------------------------------------------ ledger --
@@ -570,8 +602,10 @@ def scan_arm(db, c, cfg, now, sym):
     """One arm's engine unit: selection, trigger and exit
     monitoring, own ledger. Runs inside the caller's transaction
     (the engine gives each arm its own unit, so one arm's failure
-    rolls back that arm alone). Writes ONLY the arm's own rows;
-    no posts, no sends."""
+    rolls back that arm alone). Writes ONLY the arm's own rows,
+    plus the arm's morning plan post into the parent's shared
+    push outbox at selection; no sends happen here — the
+    parent's drainer delivers under its gate."""
     now = now or time.time()
     if not getattr(cfg, "daily_spread", False):
         return {"ran": False, "reason": "disabled"}
@@ -609,6 +643,12 @@ def scan_arm(db, c, cfg, now, sym):
             if rec.get("status") == "no_trade":
                 _stamp_last_day(db, c, sym, rec)
             db.put(c, key, rec)
+            # The parent's point in its own flow: the morning plan
+            # post queues to the parent's outbox the moment the
+            # selection finalizes (trade and no-trade days alike).
+            ds._queue_post(db, c, "arm_morning_" + sym.lower(),
+                           today, _arm_plan_payload(rec), now)
+            summary["actions"].append("morning_post")
     if rec is not None and rec.get("status") == "pending_trigger":
         _monitor_trigger(db, c, now, sym, rec, hours, summary)
         db.put(c, key, rec)
