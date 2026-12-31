@@ -215,6 +215,13 @@ def test_selection_post_box_format(db, cfg):
         "Why: full negative gamma below flip, "
         "$700 score-100 magnet target.",
         "Paper trade — research only.",
+        "",
+        "Pine v2 inputs (top to bottom):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 710.98",
+        "Magnet Target ($): 700.00",
+        "Trigger Level ($): 705.00",
+        "Plan Live From (CT, HHMM): 935",
     ])
 
 
@@ -281,6 +288,68 @@ def test_dead_zone_no_trade(db, cfg):
     assert rows[0]["payload"]["plan"] is None
     msg = ds.format_message(rows[0]["payload"])["content"]
     assert "No trade today" in msg and "dead zone" in msg
+
+
+# --------------------------------------------------- Pine v2 block --
+
+def _pine_v2_block(msg):
+    """The appended Pine v2 block: header + the four values, in the
+    v2 script's Inputs-box order (Josh, 2026-12-31)."""
+    lines = msg.split("\n")
+    i = lines.index("Pine v2 inputs (top to bottom):")
+    return lines[i:i + 6]
+
+
+def test_pine_v2_block_put_day(db, cfg):
+    make_plan(db, cfg)
+    msg = ds.format_message(outbox_rows(db)[0]["payload"])["content"]
+    assert _pine_v2_block(msg) == [
+        "Pine v2 inputs (top to bottom):",
+        "Direction: Bear Put Spread",
+        "Gamma Flip ($): 710.98",
+        "Magnet Target ($): 700.00",
+        "Trigger Level ($): 705.00",
+        "Plan Live From (CT, HHMM): 935",
+    ]
+
+
+def test_pine_v2_block_call_day(db, cfg):
+    seed_gex(db, SEL, spot=715.4, flip=710.98, total=3.1e9)
+    seed_apex(db, SEL, levels=[
+        {"kind": "apex", "price": 720, "score": 88},
+        {"kind": "apex", "price": 700, "score": 100}])
+    seed_chain(db)
+    seed_spread_quotes(db, SEL, side="call", long_strike=716,
+                       short_strike=719)
+    scan(db, cfg, SEL)
+    msg = ds.format_message(outbox_rows(db)[0]["payload"])["content"]
+    assert _pine_v2_block(msg) == [
+        "Pine v2 inputs (top to bottom):",
+        "Direction: Bull Call Spread",
+        "Gamma Flip ($): 710.98",
+        "Magnet Target ($): 720.00",
+        "Trigger Level ($): 716.00",
+        "Plan Live From (CT, HHMM): 935",
+    ]
+
+
+def test_pine_v2_block_no_trade_day(db, cfg):
+    """Dead-zone day: Direction No Trade, the recorded flip still
+    prints, and magnet/trigger print 0 — a no-trade day records
+    neither (selection stops at decide())."""
+    seed_gex(db, SEL, spot=710.5, flip=710.98)
+    seed_apex(db, SEL)
+    seed_chain(db)
+    scan(db, cfg, SEL)
+    msg = ds.format_message(outbox_rows(db)[0]["payload"])["content"]
+    assert _pine_v2_block(msg) == [
+        "Pine v2 inputs (top to bottom):",
+        "Direction: No Trade",
+        "Gamma Flip ($): 710.98",
+        "Magnet Target ($): 0.00",
+        "Trigger Level ($): 0.00",
+        "Plan Live From (CT, HHMM): 935",
+    ]
 
 
 def test_stale_gex_waits_then_selects(db, cfg):
@@ -520,7 +589,8 @@ def test_morning_post_reports_yesterday(db, cfg):
             "Paper total: +$340."
     assert recap in lines
     assert lines.index(recap) > lines.index("Stop (x Debit): 0.5")
-    assert lines[-1] == "Paper trade — research only."
+    assert "Paper trade — research only." in lines
+    assert lines[-1] == "Plan Live From (CT, HHMM): 935"
 
 
 def test_ledger_pf_and_halves(db, cfg):

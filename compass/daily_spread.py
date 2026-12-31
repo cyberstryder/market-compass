@@ -544,6 +544,23 @@ def _plan_payload(rec, last_day, total):
             "spot": rec.get("spot"), "flip": rec.get("flip")}
 
 
+def _pine_v2_lines(direction, flip, magnet_price, trigger, at):
+    """The Pine v2 companion's per-day inputs as one block, in the
+    script's Inputs-box order (Josh, 2026-12-31): the four values
+    type top-to-bottom straight from the post — Direction, Gamma
+    Flip, Magnet Target, Trigger Level, Plan Live From. A level
+    the day did not record prints 0, the script's "unused" value."""
+    return [
+        "Pine v2 inputs (top to bottom):",
+        "Direction: %s" % direction,
+        "Gamma Flip ($): %.2f" % (flip or 0),
+        "Magnet Target ($): %.2f" % (magnet_price or 0),
+        "Trigger Level ($): %.2f" % (trigger or 0),
+        "Plan Live From (CT, HHMM): %d"
+        % int(_ct(at).strftime("%H%M")),
+    ]
+
+
 def _plan_post_lines(plan, recap, selected_at):
     """The selection post in Daily Spread Plan script-box format
     (Josh, 2026-12-15): one labelled line per input box of the
@@ -611,6 +628,11 @@ def _plan_post_lines(plan, recap, selected_at):
     if recap:
         lines.append(recap)
     lines.append("Paper trade — research only.")
+    lines.append("")
+    lines.extend(_pine_v2_lines(
+        "Bear Put Spread" if put else "Bull Call Spread", flip,
+        magnet["price"] if magnet else 0, plan["trigger"],
+        selected_at))
     return lines
 
 
@@ -679,6 +701,15 @@ def format_message(payload):
             lines.append("%s — DAILY SPREAD (PAPER) — No trade today: "
                          "%s. Paper trade — research only."
                          % (head, why))
+            # The v2 block still prints: the recorded flip carries
+            # over, but a no-trade day records no magnet and no
+            # trigger (selection stops at decide()), so both print
+            # 0 — the script's "unused" value, and "No Trade" keeps
+            # the script off for the day regardless.
+            lines.append("")
+            lines.extend(_pine_v2_lines(
+                "No Trade", payload.get("flip"), 0, 0,
+                payload.get("at") or time.time()))
         else:
             lines = _plan_post_lines(
                 plan, recap, payload.get("at") or time.time())
