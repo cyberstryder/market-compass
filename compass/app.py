@@ -1468,7 +1468,11 @@ a{color:#888}</style></head><body>
         arms (registrations frozen 2026-12-30) in 'index_arms':
         each arm's raw day rows, its own ledger/PF/verdict, and the
         frozen head-to-head comparison against this book — the arms
-        never write to the parent's rows or ledger."""
+        never write to the parent's rows or ledger. Since
+        2026-12-30 the response also carries the LoR3zz-spec shadow
+        arm (registration frozen 2026-12-30) in 'lor3zz_arm': its
+        raw day rows, its own ledger/PF/verdict, and the frozen
+        head-to-head comparison against this book."""
         import logging
         from datetime import datetime as _dt
         for name, value in (('since', since), ('until', until),
@@ -1487,6 +1491,7 @@ a{color:#888}</style></head><body>
             from . import daily_spread
             from . import daily_spread_second_look
             from . import daily_spread_index_arms
+            from . import daily_spread_lor3zz_arm
             with db.tx() as c:
                 rows = daily_spread.export_days(
                     db, c, since=since, until=until,
@@ -1512,6 +1517,20 @@ a{color:#888}</style></head><body>
                         'head_to_head':
                             daily_spread_index_arms.head_to_head(
                                 db, c, _sym)}
+                _lz_rows = daily_spread_lor3zz_arm.export_arm(
+                    db, c, since=since, until=until,
+                    after_date=after_date, limit=limit)
+                _lz_today = (_lz_rows[-1].get('date')
+                             if _lz_rows else None)
+                _lz_snap = daily_spread_lor3zz_arm.arm_snapshot(
+                    db, c, today=_lz_today)
+                lor3zz_arm = {
+                    'rows': _lz_rows, 'count': len(_lz_rows),
+                    'ledger': _lz_snap['ledger'],
+                    'pf': _lz_snap['pf'],
+                    'verdict': _lz_snap.get('verdict'),
+                    'head_to_head':
+                        daily_spread_lor3zz_arm.head_to_head(db, c)}
             last = rows[-1] if len(rows) == limit else None
             return {'ok': True, 'count': len(rows),
                     'next_after_date': (last.get('date')
@@ -1520,7 +1539,8 @@ a{color:#888}</style></head><body>
                     'pf': snap['pf'],
                     'second_looks': second_looks,
                     'second_look_count': len(second_looks),
-                    'index_arms': index_arms}
+                    'index_arms': index_arms,
+                    'lor3zz_arm': lor3zz_arm}
         except Exception:
             logging.getLogger('uvicorn.error').exception('daily-spread-export failed')
             return {'ok': False, 'error': 'Daily Spread export failed. Check server logs.'}

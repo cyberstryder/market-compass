@@ -1136,6 +1136,10 @@ class Engine:
         if getattr(self.cfg, 'daily_spread', False):
             from .daily_spread_index_arms import scan_arm as daily_spread_iwm_arm_scan
             daily_spread_iwm_arm_summary = self._pre_ict_unit('daily_spread_iwm_arm',now,lambda c: daily_spread_iwm_arm_scan(self.db,c,self.cfg,now,'IWM'))
+        daily_spread_lor3zz_arm_summary = None
+        if getattr(self.cfg, 'daily_spread', False):
+            from .daily_spread_lor3zz_arm import scan as daily_spread_lor3zz_arm_scan
+            daily_spread_lor3zz_arm_summary = self._pre_ict_unit('daily_spread_lor3zz_arm',now,lambda c: daily_spread_lor3zz_arm_scan(self.db,c,self.cfg,now))
         darkpool_summary = None
         if self.cfg.darkpool:
             from .darkpool import scan as darkpool_scan
