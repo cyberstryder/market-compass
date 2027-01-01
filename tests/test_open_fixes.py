@@ -366,7 +366,7 @@ def test_flow_bad_page_does_not_advance_checkpoint_and_prior_gap_recovers(db):
 
 def test_explicit_discord_test_is_authenticated_idempotent_and_never_a_position(tmp_path):
     cfg=Config(local=True,role="web",db="sqlite:///"+str(tmp_path/"alert.db"),password="test-password-long-enough",
-        secret="test-secret-long-enough",stocks=("SPY",),futures=())
+        secret="test-secret-long-enough",stocks=("SPY",),futures=(),discord_test_alerts_enabled=True)
     app=create_app(cfg)
     request={"request_id":str(uuid.uuid4())}
     with TestClient(app) as web:
