@@ -909,7 +909,8 @@ async def run_push(db, cfg):
     with httpx.Client(timeout=10, follow_redirects=False) as client:
         while True:
             try:
-                if bool(getattr(cfg, "daily_spread", False)):
+                if bool(getattr(cfg, "daily_spread", False)) and \
+                        bool(getattr(cfg, "daily_spread_push_enabled", False)):
                     url = getattr(cfg, "daily_spread_webhook", "") or ""
                     if re.fullmatch(WEBHOOK_RE, url):
                         await asyncio.to_thread(deliver_one, db, client,

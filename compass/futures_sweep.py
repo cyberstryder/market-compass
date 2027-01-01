@@ -1091,7 +1091,12 @@ def scan(db, c, cfg, now):
     unit) transaction."""
     if not getattr(cfg, 'futures_sweep', True):
         return {'ran': False, 'reason': 'disabled'}
-    alerts_on = bool(getattr(cfg, 'futures_sweep_alerts', True))
+    # Shadow cards only (Discord cleanup, Josh, 2026-12-29): the
+    # futures_sweep_alerts master switch AND the shadow-cards switch
+    # (default off) — the kill-switch and live-send card paths do not
+    # read this variable and are unaffected.
+    alerts_on = bool(getattr(cfg, 'futures_sweep_alerts', True)) and \
+        bool(getattr(cfg, 'futures_sweep_shadow_alerts', False))
     state = db.get(c, STATE_KEY, {})
     if 'bootstrap_at' not in state:
         state['bootstrap_at'] = now

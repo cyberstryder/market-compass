@@ -3669,6 +3669,12 @@ a{color:#888}</style></head><body>
 
     @app.post("/api/alerts/test")
     def test_alert(body:AlertTest):
+        # Discord cleanup (Josh, 2026-12-29): a test post reached a
+        # live channel on 2026-12-22, so the delivery-test path is
+        # disabled unless DISCORD_TEST_ALERTS_ENABLED=true is set
+        # explicitly on this service.
+        if not getattr(cfg,'discord_test_alerts_enabled',False):
+            raise HTTPException(403,'Discord test alerts are disabled')
         from .alert_routes import ROUTES
         if body.route not in ROUTES:
             raise HTTPException(422,'Unknown delivery route')

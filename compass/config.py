@@ -79,6 +79,11 @@ class Config:
     public_base_url: str = field(default_factory=lambda: env("PUBLIC_BASE_URL") or ("https://" + env("RAILWAY_PUBLIC_DOMAIN") if env("RAILWAY_PUBLIC_DOMAIN") else "https://marketcompass.up.railway.app"))
     spy_morning_brief: bool = field(default_factory=lambda: env("SPY_MORNING_BRIEF_ENABLED", "false") == "true")
     spy_chart_discord: bool = field(default_factory=lambda: env("SPY_CHART_DISCORD_ENABLED", "true") == "true")
+    # Discord delivery-test endpoint (POST /api/test-alert): disabled
+    # unless explicitly enabled (Discord cleanup, Josh, 2026-12-29 —
+    # a test post reached a live channel on 2026-12-22; the test path
+    # no longer exists by default).
+    discord_test_alerts_enabled: bool = field(default_factory=lambda: env("DISCORD_TEST_ALERTS_ENABLED", "false") == "true")
     spy_timeframes_enabled: bool = field(default_factory=lambda: env("SPY_TIMEFRAMES_ENABLED", "false") == "true")
     paper_trading: bool = field(default_factory=lambda: env("PAPER_TRADING_ENABLED", "false") == "true")
     stock_paper_trades: bool = field(default_factory=lambda: env("STOCK_PAPER_TRADES", "false") == "true")
@@ -158,6 +163,11 @@ class Config:
     # armed on the engine only at deploy.
     scanner_tm_ab: bool = field(default_factory=lambda: env("SCANNER_TM_AB_ENABLED","false")=="true")
     daily_spread_webhook: str = field(default_factory=lambda: env("DAILY_SPREAD_WEBHOOK_URL",""))
+    # Daily Spread Discord posts (Discord cleanup, Josh, 2026-12-29):
+    # the book is a shadow/paper book and reports in the EOD digest
+    # only. Its Spy-plays posts are OFF unless explicitly enabled;
+    # the book's selection, booking and scoring are untouched.
+    daily_spread_push_enabled: bool = field(default_factory=lambda: env("DAILY_SPREAD_PUSH_ENABLED","false")=="true")
     alpaca_option_stream: bool = field(default_factory=lambda: env("ALPACA_OPTION_STREAM_ENABLED","false")=="true")
     flow_pulse_webhook: str = field(default_factory=lambda: env("DISCORD_FLOW_PULSE_WEBHOOK_URL",""))
     ict_push_enabled: bool = field(default_factory=lambda: env("ICT_PUSH_ENABLED","false")=="true")
@@ -368,6 +378,14 @@ class Config:
     # scoring is byte-identical with this flag on or off, and only
     # the as-written book alerts.
     futures_sweep_alerts: bool = field(default_factory=lambda: env("FUTURES_SWEEP_ALERTS_ENABLED","true")=="true")
+    # Futures Sweep SHADOW alert cards specifically (Discord cleanup,
+    # Josh, 2026-12-29): the book is shadow-only since the live trial
+    # ended 2026-12-29 and reports in the EOD digest. Shadow entry /
+    # exit cards are OFF unless explicitly enabled. This flag gates
+    # ONLY the shadow cards: the kill-switch trip card and the live
+    # entry/exit cards keep their own paths (queue_alert /
+    # _queue_alert_row) and are NOT affected by it.
+    futures_sweep_shadow_alerts: bool = field(default_factory=lambda: env("FUTURES_SWEEP_SHADOW_ALERTS_ENABLED","false")=="true")
     # Futures Sweep LIVE sends (2026-12-16, Josh's explicit override
     # of the never-live verdict gate for this book only — see
     # files/futures-sweep-live-send-override-2026-12-16.md): the
