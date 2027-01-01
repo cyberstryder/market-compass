@@ -84,6 +84,18 @@ class Config:
     # a test post reached a live channel on 2026-12-22; the test path
     # no longer exists by default).
     discord_test_alerts_enabled: bool = field(default_factory=lambda: env("DISCORD_TEST_ALERTS_ENABLED", "false") == "true")
+    # TradingView Master Suite webhook receiver (2027-01-01): Josh's
+    # TradingView charts POST the suite's own alert() messages to
+    # POST /api/webhooks/tradingview/master-suite?key=<token> on the
+    # dashboard. TV webhooks cannot set custom headers, so the key in
+    # the query string is the only credential (constant-time compared
+    # in the handler; unset key = endpoint refuses everything).
+    tv_master_suite_webhook_key: str = field(default_factory=lambda: env("TV_MASTER_SUITE_WEBHOOK_KEY"), repr=False)
+    # Dedicated Discord channel for Master Suite cards. Unset = the
+    # receiver is log-only: alerts are recorded as events and nothing
+    # is posted. NEVER falls back to the shared or any other channel
+    # webhook (compass/master_suite_webhook.py).
+    master_suite_discord_webhook: str = field(default_factory=lambda: env("MASTER_SUITE_DISCORD_WEBHOOK_URL"))
     spy_timeframes_enabled: bool = field(default_factory=lambda: env("SPY_TIMEFRAMES_ENABLED", "false") == "true")
     paper_trading: bool = field(default_factory=lambda: env("PAPER_TRADING_ENABLED", "false") == "true")
     stock_paper_trades: bool = field(default_factory=lambda: env("STOCK_PAPER_TRADES", "false") == "true")
