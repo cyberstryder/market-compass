@@ -104,3 +104,25 @@ re-pulls; no other change is needed.
 exchange_calendars). Black-Scholes and the normal CDF are implemented
 in stdlib math (erf) inside grid.py — no scipy on this VM, none
 needed. No spend: Alpaca data only, no purchases, no engine changes.
+
+## Completion note (2026-12-31)
+
+- `bars_1h_full.json.gz` was deleted and re-pulled fresh per the
+  completion instructions: 62 tickers, Alpaca SIP 1-hour bars
+  through 2027-01-01 (the run date's last session). MD5
+  9c4f6db037927e3ef3aab90849b2f27a.
+- `hidden_files/weeklies-pdf/capped_top10.py` changed by a one-line
+  compatibility repair (see WORKLOG completion section): MD5 now
+  e5734b13638c8b5edccd5de5d6e3d1f8 (was
+  682d4713449376ee03f29bfbfffaaa93). The governed rule it computes
+  is unchanged (sector cap 2, $2,000 price skip); governed
+  membership for the three interim boards verified identical to
+  the interim run.
+- `hidden_files/weeklies-top10-rule-shadow/score_top10_rule.py`
+  MD5 is now 99475eb6f02261e32de1e15b9bedd7fa (was
+  0dfe86118456b79172ae731521182c3b at the interim run) — its
+  walk() signature changed 2026-12-29 evening, which is what the
+  capped_top10 repair adapts to.
+- grid.py itself is unchanged (MD5
+  e620c0fdf7d050a1417b3da26b5e19df). Board caches and shadow
+  per-pick files are unchanged from the hashes above.

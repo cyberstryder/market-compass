@@ -73,3 +73,17 @@ Per-board counts: 2026-11-30: 9; 2026-12-07: 3; 2026-12-14: 7; 2026-12-21: 16.
 Source: the touch shadow's per-pick.csv files (hashes in INPUTS.md),
 extracted by grid.py into unscored35.json; this table is generated
 from that extract, not hand-transcribed.
+
+## Completion note (2026-12-31)
+
+The completion re-run (fresh hourly pull through the 2026-12-31
+close) puts **all 35 of these picks inside the grid population**
+(the grid needs only the underlying path and a sigma): the
+regenerated `unscored35.json` marks every one of the 35
+`in_grid_population: true`, including the 16 from the 2026-12-21
+board that the interim run could not include. The recorded-ledger
+accounting above is unchanged — unscored in the ledger remains
+unscored; this note is about grid population only. The only two
+picks excluded from the completed grid are SMCI CALL and UBER
+CALL (2026-12-21, next-week expiry session 2027-01-07 not yet
+occurred) — both are touch-SCORED picks, not members of this 35.

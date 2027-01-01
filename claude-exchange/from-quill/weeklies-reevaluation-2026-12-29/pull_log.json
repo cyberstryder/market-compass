@@ -1,0 +1,1267 @@
+{
+ "avail_end": "2026-12-29 14:30:00+00:00",
+ "cap": 1.0,
+ "total_quoted": 0.233242,
+ "requests": [
+  {
+   "piece": "definition",
+   "key": "2026-11-30 AMD",
+   "symbols": [
+    "AMD.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.011373,
+   "cumulative_quoted": 0.011373,
+   "file": "def_2026-11-30_AMD.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 AXP",
+   "symbols": [
+    "AXP.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.002733,
+   "cumulative_quoted": 0.014105,
+   "file": "def_2026-11-30_AXP.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 CAT",
+   "symbols": [
+    "CAT.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.005411,
+   "cumulative_quoted": 0.019516,
+   "file": "def_2026-11-30_CAT.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 INTC",
+   "symbols": [
+    "INTC.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.003286,
+   "cumulative_quoted": 0.022802,
+   "file": "def_2026-11-30_INTC.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 IWM",
+   "symbols": [
+    "IWM.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.008104,
+   "cumulative_quoted": 0.030906,
+   "file": "def_2026-11-30_IWM.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 META",
+   "symbols": [
+    "META.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.01156,
+   "cumulative_quoted": 0.042466,
+   "file": "def_2026-11-30_META.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 MSTR",
+   "symbols": [
+    "MSTR.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.004503,
+   "cumulative_quoted": 0.046969,
+   "file": "def_2026-11-30_MSTR.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 NOW",
+   "symbols": [
+    "NOW.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.003373,
+   "cumulative_quoted": 0.050342,
+   "file": "def_2026-11-30_NOW.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 QQQ",
+   "symbols": [
+    "QQQ.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.019583,
+   "cumulative_quoted": 0.069925,
+   "file": "def_2026-11-30_QQQ.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-11-30 UNH",
+   "symbols": [
+    "UNH.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-11-30 00:00:00+00:00",
+   "end": "2026-12-01 00:00:00+00:00",
+   "quoted_cost": 0.003313,
+   "cumulative_quoted": 0.073238,
+   "file": "def_2026-11-30_UNH.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 AMD",
+   "symbols": [
+    "AMD.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.011349,
+   "cumulative_quoted": 0.084587,
+   "file": "def_2026-12-07_AMD.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 AXP",
+   "symbols": [
+    "AXP.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.002729,
+   "cumulative_quoted": 0.087316,
+   "file": "def_2026-12-07_AXP.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 CAT",
+   "symbols": [
+    "CAT.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.005136,
+   "cumulative_quoted": 0.092452,
+   "file": "def_2026-12-07_CAT.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 INTC",
+   "symbols": [
+    "INTC.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.003138,
+   "cumulative_quoted": 0.095591,
+   "file": "def_2026-12-07_INTC.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 META",
+   "symbols": [
+    "META.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.011403,
+   "cumulative_quoted": 0.106993,
+   "file": "def_2026-12-07_META.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 MSTR",
+   "symbols": [
+    "MSTR.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.004432,
+   "cumulative_quoted": 0.111426,
+   "file": "def_2026-12-07_MSTR.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 NOW",
+   "symbols": [
+    "NOW.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.003172,
+   "cumulative_quoted": 0.114597,
+   "file": "def_2026-12-07_NOW.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 QQQ",
+   "symbols": [
+    "QQQ.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.019915,
+   "cumulative_quoted": 0.134513,
+   "file": "def_2026-12-07_QQQ.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 SNOW",
+   "symbols": [
+    "SNOW.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.003299,
+   "cumulative_quoted": 0.137812,
+   "file": "def_2026-12-07_SNOW.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-07 UNH",
+   "symbols": [
+    "UNH.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-07 00:00:00+00:00",
+   "end": "2026-12-08 00:00:00+00:00",
+   "quoted_cost": 0.003232,
+   "cumulative_quoted": 0.141044,
+   "file": "def_2026-12-07_UNH.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 AMD",
+   "symbols": [
+    "AMD.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.011312,
+   "cumulative_quoted": 0.152356,
+   "file": "def_2026-12-14_AMD.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 AXP",
+   "symbols": [
+    "AXP.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.002726,
+   "cumulative_quoted": 0.155082,
+   "file": "def_2026-12-14_AXP.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 CAT",
+   "symbols": [
+    "CAT.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.005019,
+   "cumulative_quoted": 0.160101,
+   "file": "def_2026-12-14_CAT.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 INTC",
+   "symbols": [
+    "INTC.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.00295,
+   "cumulative_quoted": 0.163051,
+   "file": "def_2026-12-14_INTC.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 META",
+   "symbols": [
+    "META.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.011748,
+   "cumulative_quoted": 0.1748,
+   "file": "def_2026-12-14_META.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 MSTR",
+   "symbols": [
+    "MSTR.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.004332,
+   "cumulative_quoted": 0.179131,
+   "file": "def_2026-12-14_MSTR.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 NOW",
+   "symbols": [
+    "NOW.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.003061,
+   "cumulative_quoted": 0.182192,
+   "file": "def_2026-12-14_NOW.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 QQQ",
+   "symbols": [
+    "QQQ.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.018765,
+   "cumulative_quoted": 0.200958,
+   "file": "def_2026-12-14_QQQ.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 SNOW",
+   "symbols": [
+    "SNOW.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.003229,
+   "cumulative_quoted": 0.204187,
+   "file": "def_2026-12-14_SNOW.dbn"
+  },
+  {
+   "piece": "definition",
+   "key": "2026-12-14 UNH",
+   "symbols": [
+    "UNH.OPT"
+   ],
+   "schema": "definition",
+   "stype_in": "parent",
+   "start": "2026-12-14 00:00:00+00:00",
+   "end": "2026-12-15 00:00:00+00:00",
+   "quoted_cost": 0.003235,
+   "cumulative_quoted": 0.207422,
+   "file": "def_2026-12-14_UNH.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 AMD CALL",
+   "symbols": [
+    "AMD   261211C00382500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000693,
+   "cumulative_quoted": 0.208115,
+   "file": "cbbo_cand_2026-11-30_AMD_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 AMD CALL",
+   "symbols": [
+    "AMD   261204C00430000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000346,
+   "cumulative_quoted": 0.208461,
+   "file": "cbbo_base_2026-11-30_AMD_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 AXP CALL",
+   "symbols": [
+    "AXP   261211C00305000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.00056,
+   "cumulative_quoted": 0.209021,
+   "file": "cbbo_cand_2026-11-30_AXP_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 AXP CALL",
+   "symbols": [
+    "AXP   261204C00315000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000264,
+   "cumulative_quoted": 0.209285,
+   "file": "cbbo_base_2026-11-30_AXP_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 CAT CALL",
+   "symbols": [
+    "CAT   261211C00547500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000501,
+   "cumulative_quoted": 0.209786,
+   "file": "cbbo_cand_2026-11-30_CAT_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 CAT CALL",
+   "symbols": [
+    "CAT   261204C00577500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000272,
+   "cumulative_quoted": 0.210058,
+   "file": "cbbo_base_2026-11-30_CAT_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 INTC CALL",
+   "symbols": [
+    "INTC  261211C00053000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000696,
+   "cumulative_quoted": 0.210754,
+   "file": "cbbo_cand_2026-11-30_INTC_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 INTC CALL",
+   "symbols": [
+    "INTC  261204C00058000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000343,
+   "cumulative_quoted": 0.211098,
+   "file": "cbbo_base_2026-11-30_INTC_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 IWM CALL",
+   "symbols": [
+    "IWM   261209C00266000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-09 16:00:00-05:00",
+   "quoted_cost": 0.000586,
+   "cumulative_quoted": 0.211684,
+   "file": "cbbo_cand_2026-11-30_IWM_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 IWM CALL",
+   "symbols": [
+    "IWM   261202C00273000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-02 16:00:00-05:00",
+   "quoted_cost": 0.000203,
+   "cumulative_quoted": 0.211887,
+   "file": "cbbo_base_2026-11-30_IWM_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 META CALL",
+   "symbols": [
+    "META  261209C00602500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-09 16:00:00-05:00",
+   "quoted_cost": 0.000554,
+   "cumulative_quoted": 0.212441,
+   "file": "cbbo_cand_2026-11-30_META_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 META CALL",
+   "symbols": [
+    "META  261202C00630000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-02 16:00:00-05:00",
+   "quoted_cost": 0.000195,
+   "cumulative_quoted": 0.212636,
+   "file": "cbbo_base_2026-11-30_META_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 MSTR CALL",
+   "symbols": [
+    "MSTR  261211C00072000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000561,
+   "cumulative_quoted": 0.213198,
+   "file": "cbbo_cand_2026-11-30_MSTR_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 MSTR CALL",
+   "symbols": [
+    "MSTR  261204C00079000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000273,
+   "cumulative_quoted": 0.213471,
+   "file": "cbbo_base_2026-11-30_MSTR_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 NOW PUT",
+   "symbols": [
+    "NOW   261211P00096000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000569,
+   "cumulative_quoted": 0.21404,
+   "file": "cbbo_cand_2026-11-30_NOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 NOW PUT",
+   "symbols": [
+    "NOW   261204P00091000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000282,
+   "cumulative_quoted": 0.214322,
+   "file": "cbbo_base_2026-11-30_NOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 QQQ CALL",
+   "symbols": [
+    "QQQ   261211C00630000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000748,
+   "cumulative_quoted": 0.21507,
+   "file": "cbbo_cand_2026-11-30_QQQ_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 QQQ CALL",
+   "symbols": [
+    "QQQ   261204C00655000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.00036,
+   "cumulative_quoted": 0.21543,
+   "file": "cbbo_base_2026-11-30_QQQ_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-11-30 UNH CALL",
+   "symbols": [
+    "UNH   261211C00335000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000559,
+   "cumulative_quoted": 0.215989,
+   "file": "cbbo_cand_2026-11-30_UNH_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-11-30 UNH CALL",
+   "symbols": [
+    "UNH   261204C00352500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-11-30 10:30:00-05:00",
+   "end": "2026-12-04 16:00:00-05:00",
+   "quoted_cost": 0.000282,
+   "cumulative_quoted": 0.216271,
+   "file": "cbbo_base_2026-11-30_UNH_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 AMD PUT",
+   "symbols": [
+    "AMD   261218P00487500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000689,
+   "cumulative_quoted": 0.21696,
+   "file": "cbbo_cand_2026-12-07_AMD_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 AMD PUT",
+   "symbols": [
+    "AMD   261211P00427500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000351,
+   "cumulative_quoted": 0.217312,
+   "file": "cbbo_base_2026-12-07_AMD_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 AXP PUT",
+   "symbols": [
+    "AXP   261218P00320000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000563,
+   "cumulative_quoted": 0.217875,
+   "file": "cbbo_cand_2026-12-07_AXP_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 AXP PUT",
+   "symbols": [
+    "AXP   261211P00310000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000281,
+   "cumulative_quoted": 0.218156,
+   "file": "cbbo_base_2026-12-07_AXP_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 CAT CALL",
+   "symbols": [
+    "CAT   261218C00542500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000565,
+   "cumulative_quoted": 0.21872,
+   "file": "cbbo_cand_2026-12-07_CAT_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 CAT CALL",
+   "symbols": [
+    "CAT   261211C00567500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000259,
+   "cumulative_quoted": 0.218979,
+   "file": "cbbo_base_2026-12-07_CAT_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 INTC CALL",
+   "symbols": [
+    "INTC  261218C00051000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000692,
+   "cumulative_quoted": 0.219671,
+   "file": "cbbo_cand_2026-12-07_INTC_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 INTC CALL",
+   "symbols": [
+    "INTC  261211C00056000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000351,
+   "cumulative_quoted": 0.220022,
+   "file": "cbbo_base_2026-12-07_INTC_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 META CALL",
+   "symbols": [
+    "META  261216C00625000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-16 16:00:00-05:00",
+   "quoted_cost": 0.000554,
+   "cumulative_quoted": 0.220575,
+   "file": "cbbo_cand_2026-12-07_META_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 META CALL",
+   "symbols": [
+    "META  261209C00650000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-09 16:00:00-05:00",
+   "quoted_cost": 0.0002,
+   "cumulative_quoted": 0.220776,
+   "file": "cbbo_base_2026-12-07_META_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 MSTR PUT",
+   "symbols": [
+    "MSTR  261218P00071000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000573,
+   "cumulative_quoted": 0.221348,
+   "file": "cbbo_cand_2026-12-07_MSTR_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 MSTR PUT",
+   "symbols": [
+    "MSTR  261211P00064000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000282,
+   "cumulative_quoted": 0.22163,
+   "file": "cbbo_base_2026-12-07_MSTR_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 NOW PUT",
+   "symbols": [
+    "NOW   261218P00090000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000573,
+   "cumulative_quoted": 0.222203,
+   "file": "cbbo_cand_2026-12-07_NOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 NOW PUT",
+   "symbols": [
+    "NOW   261211P00085000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000282,
+   "cumulative_quoted": 0.222486,
+   "file": "cbbo_base_2026-12-07_NOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 QQQ PUT",
+   "symbols": [
+    "QQQ   261218P00671000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000748,
+   "cumulative_quoted": 0.223234,
+   "file": "cbbo_cand_2026-12-07_QQQ_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 QQQ PUT",
+   "symbols": [
+    "QQQ   261211P00646000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.00036,
+   "cumulative_quoted": 0.223594,
+   "file": "cbbo_base_2026-12-07_QQQ_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 SNOW CALL",
+   "symbols": [
+    "SNOW  261218C00277500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000572,
+   "cumulative_quoted": 0.224166,
+   "file": "cbbo_cand_2026-12-07_SNOW_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 SNOW CALL",
+   "symbols": [
+    "SNOW  261211C00295000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000248,
+   "cumulative_quoted": 0.224414,
+   "file": "cbbo_base_2026-12-07_SNOW_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-07 UNH PUT",
+   "symbols": [
+    "UNH   261218P00377500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000537,
+   "cumulative_quoted": 0.224951,
+   "file": "cbbo_cand_2026-12-07_UNH_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-07 UNH PUT",
+   "symbols": [
+    "UNH   261211P00360000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-07 10:30:00-05:00",
+   "end": "2026-12-11 16:00:00-05:00",
+   "quoted_cost": 0.000282,
+   "cumulative_quoted": 0.225233,
+   "file": "cbbo_base_2026-12-07_UNH_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 AMD PUT",
+   "symbols": [
+    "AMD   261224P00490000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.00061,
+   "cumulative_quoted": 0.225843,
+   "file": "cbbo_cand_2026-12-14_AMD_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 AMD PUT",
+   "symbols": [
+    "AMD   261218P00437500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000311,
+   "cumulative_quoted": 0.226154,
+   "file": "cbbo_base_2026-12-14_AMD_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 AXP PUT",
+   "symbols": [
+    "AXP   261224P00312500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.000461,
+   "cumulative_quoted": 0.226615,
+   "file": "cbbo_cand_2026-12-14_AXP_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 AXP PUT",
+   "symbols": [
+    "AXP   261218P00305000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.00028,
+   "cumulative_quoted": 0.226894,
+   "file": "cbbo_base_2026-12-14_AXP_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 CAT PUT",
+   "symbols": [
+    "CAT   261224P00565000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.00044,
+   "cumulative_quoted": 0.227334,
+   "file": "cbbo_cand_2026-12-14_CAT_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 CAT PUT",
+   "symbols": [
+    "CAT   261218P00540000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000229,
+   "cumulative_quoted": 0.227563,
+   "file": "cbbo_base_2026-12-14_CAT_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 INTC PUT",
+   "symbols": [
+    "INTC  261224P00060000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.000581,
+   "cumulative_quoted": 0.228144,
+   "file": "cbbo_cand_2026-12-14_INTC_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 INTC PUT",
+   "symbols": [
+    "INTC  261218P00054000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000319,
+   "cumulative_quoted": 0.228464,
+   "file": "cbbo_base_2026-12-14_INTC_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 META CALL",
+   "symbols": [
+    "META  261223C00652500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-23 16:00:00-05:00",
+   "quoted_cost": 0.000541,
+   "cumulative_quoted": 0.229004,
+   "file": "cbbo_cand_2026-12-14_META_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 META CALL",
+   "symbols": [
+    "META  261216C00682500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-16 16:00:00-05:00",
+   "quoted_cost": 0.000197,
+   "cumulative_quoted": 0.229202,
+   "file": "cbbo_base_2026-12-14_META_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 MSTR PUT",
+   "symbols": [
+    "MSTR  261224P00069000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.000483,
+   "cumulative_quoted": 0.229685,
+   "file": "cbbo_cand_2026-12-14_MSTR_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 MSTR PUT",
+   "symbols": [
+    "MSTR  261218P00062000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000282,
+   "cumulative_quoted": 0.229967,
+   "file": "cbbo_base_2026-12-14_MSTR_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 NOW PUT",
+   "symbols": [
+    "NOW   261224P00082000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.000488,
+   "cumulative_quoted": 0.230455,
+   "file": "cbbo_cand_2026-12-14_NOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 NOW PUT",
+   "symbols": [
+    "NOW   261218P00078000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.00028,
+   "cumulative_quoted": 0.230735,
+   "file": "cbbo_base_2026-12-14_NOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 QQQ CALL",
+   "symbols": [
+    "QQQ   261224C00626000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.00063,
+   "cumulative_quoted": 0.231365,
+   "file": "cbbo_cand_2026-12-14_QQQ_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 QQQ CALL",
+   "symbols": [
+    "QQQ   261218C00648000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000359,
+   "cumulative_quoted": 0.231725,
+   "file": "cbbo_base_2026-12-14_QQQ_CALL.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 SNOW PUT",
+   "symbols": [
+    "SNOW  261224P00307500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.000486,
+   "cumulative_quoted": 0.23221,
+   "file": "cbbo_cand_2026-12-14_SNOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 SNOW PUT",
+   "symbols": [
+    "SNOW  261218P00285000"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000281,
+   "cumulative_quoted": 0.232492,
+   "file": "cbbo_base_2026-12-14_SNOW_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_cand",
+   "key": "2026-12-14 UNH PUT",
+   "symbols": [
+    "UNH   261224P00357500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-24 13:00:00-05:00",
+   "quoted_cost": 0.000487,
+   "cumulative_quoted": 0.232979,
+   "file": "cbbo_cand_2026-12-14_UNH_PUT.dbn"
+  },
+  {
+   "piece": "cbbo_base",
+   "key": "2026-12-14 UNH PUT",
+   "symbols": [
+    "UNH   261218P00342500"
+   ],
+   "schema": "cbbo-1m",
+   "stype_in": "raw_symbol",
+   "start": "2026-12-14 10:30:00-05:00",
+   "end": "2026-12-18 16:00:00-05:00",
+   "quoted_cost": 0.000263,
+   "cumulative_quoted": 0.233242,
+   "file": "cbbo_base_2026-12-14_UNH_PUT.dbn"
+  }
+ ]
+}

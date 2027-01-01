@@ -256,8 +256,8 @@
   "entry_ask": 2.95,
   "wed_net": -150.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -269,8 +269,8 @@
   "entry_ask": 1.92,
   "wed_net": 411.68,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -282,8 +282,8 @@
   "entry_ask": 6.15,
   "wed_net": -226.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -295,8 +295,8 @@
   "entry_ask": 10.25,
   "wed_net": -828.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -308,8 +308,8 @@
   "entry_ask": 4.3,
   "wed_net": -163.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -321,8 +321,8 @@
   "entry_ask": 3.0,
   "wed_net": -146.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -334,8 +334,8 @@
   "entry_ask": 4.9,
   "wed_net": -426.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -347,8 +347,8 @@
   "entry_ask": 0.35,
   "wed_net": -15.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -360,8 +360,8 @@
   "entry_ask": 1.7,
   "wed_net": -76.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -373,8 +373,8 @@
   "entry_ask": 9.2,
   "wed_net": -441.32,
   "governed": true,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -386,8 +386,8 @@
   "entry_ask": 2.79,
   "wed_net": -111.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -399,8 +399,8 @@
   "entry_ask": 5.61,
   "wed_net": -164.32,
   "governed": true,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -412,8 +412,8 @@
   "entry_ask": 1.04,
   "wed_net": -47.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -425,8 +425,8 @@
   "entry_ask": 6.8,
   "wed_net": -271.32,
   "governed": true,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -438,8 +438,8 @@
   "entry_ask": 1.59,
   "wed_net": 234.68,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  },
  {
   "week": "2026-12-21",
@@ -451,7 +451,7 @@
   "entry_ask": 6.7,
   "wed_net": -523.32,
   "governed": false,
-  "in_grid_population": false,
-  "grid_exclusion": "no hourly bar on next-week expiry session 2026-12-31"
+  "in_grid_population": true,
+  "grid_exclusion": null
  }
 ]
