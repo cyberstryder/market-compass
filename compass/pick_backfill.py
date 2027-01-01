@@ -27,7 +27,7 @@ from .research import apex_levels
 from .vendor import flow_page
 from .market import day, number
 
-VENDOR_BASE = 'https://api.traderdaddy.pro/api/v1'
+VENDOR_BASE = 'https://api.tradermatrix.pro/api/v1'
 ALPACA_BARS_URL = 'https://data.alpaca.markets/v2/stocks/bars'
 
 # Per-check total backfill budget; a check must never hang on vendors.

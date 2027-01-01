@@ -1058,7 +1058,7 @@ class Collectors:
         async with self.matrix_lock:
             await asyncio.sleep(max(0,self.matrix_next-time.monotonic()))
             self.matrix_next=time.monotonic()+2.6
-        data=await self.get("https://api.traderdaddy.pro/api/v1"+path,{"X-API-Key":self.cfg.matrix})
+        data=await self.get("https://api.tradermatrix.pro/api/v1"+path,{"X-API-Key":self.cfg.matrix})
         now=time.time()
         with self.db.tx() as c:
             self.db.append(c,"matrix_raw","tradermatrix",label,now,{"path":path,"data":data},

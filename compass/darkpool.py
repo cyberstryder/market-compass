@@ -36,7 +36,7 @@ import time
 from .market import day as _et_day
 from .store import identity
 
-MCP_URL = "https://api.traderdaddy.pro/api/v1/mcp"
+MCP_URL = "https://api.tradermatrix.pro/api/v1/mcp"
 VERSION = "darkpool-v2"
 SCAN_THROTTLE = 300  # 5 minutes; dark pool prints are not high-frequency
 CONFIRM_WINDOW = 86400  # 24h lookback for confirmation

@@ -49,7 +49,7 @@ HIGH_IMPACT_KEYWORDS = {
 }
 
 # API base (same as tradermatrix_api.py)
-API_BASE = "https://api.traderdaddy.pro/api/v1"
+API_BASE = "https://api.tradermatrix.pro/api/v1"
 
 def _get_api_key():
     """Get TraderMatrix API key from env or file."""

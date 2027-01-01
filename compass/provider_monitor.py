@@ -39,7 +39,7 @@ def provider_from_url(url):
         return 'massive'
     if 'databento' in host:
         return 'databento'
-    if 'traderdaddy.pro' in host or 'tradermatrix' in host:
+    if 'tradermatrix.pro' in host or 'tradermatrix' in host:
         return 'tradermatrix'
     if 'obsidian' in host.lower() or 'accessobsidian' in host:
         return 'obsidian'
